@@ -1181,7 +1181,6 @@ export function App() {
         isDirty={isDirty}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((s) => !s)}
-        onOpenFile={handleOpenFile}
         onOpenFolder={handleOpenFolder}
         canOpenFolder={hasDirectoryPicker()}
         canInstall={Boolean(installPrompt)}
@@ -1307,12 +1306,6 @@ export function App() {
                 onToggleCheckbox={handleToggleCheckbox}
                 onSelectionMouseUp={handleSelectionMouseUp}
               />
-
-              {layoutMode === 'book' && pages.length > 0 && (
-                <div className="book-page-pill">
-                  Page {currentPageNum} {minDocPage > 1 ? `of ${maxDocPage} (${pages.length}p)` : `of ${pages.length}`}
-                </div>
-              )}
             </main>
 
             {layoutMode === 'book' && pages.length > 0 && (

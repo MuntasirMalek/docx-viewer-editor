@@ -756,7 +756,7 @@ body,
 }
 
 .viewport.is-book-mode {
-  padding: 22px 68px 72px;
+  padding: 22px 68px 32px;
 }
 
 .book-nav-btn {
@@ -799,19 +799,6 @@ body,
 
 .book-nav-btn.next {
   right: 18px;
-}
-
-.book-page-pill {
-  background: var(--bg-chrome);
-  color: var(--text-muted);
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  padding: 5px 16px;
-  font-size: 12px;
-  font-weight: 600;
-  box-shadow: var(--shadow-sm);
-  user-select: none;
-  flex-shrink: 0;
 }
 
 /* Floating Quick Highlight Pill (View Mode) */

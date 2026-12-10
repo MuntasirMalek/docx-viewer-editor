@@ -34,22 +34,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside className="sidebar" aria-label="Document Navigation">
-      <div className="sidebar-tabs">
-        {hasChapters && (
+      {hasChapters && (
+        <div className="sidebar-tabs">
           <button
             className={`sidebar-tab ${activeTab === 'chapters' ? 'active' : ''}`}
             onClick={() => setTab('chapters')}
           >
             Chapters ({chapters.length})
           </button>
-        )}
-        <button
-          className={`sidebar-tab ${activeTab === 'outline' ? 'active' : ''}`}
-          onClick={() => setTab('outline')}
-        >
-          Outline ({headings.length})
-        </button>
-      </div>
+          <button
+            className={`sidebar-tab ${activeTab === 'outline' ? 'active' : ''}`}
+            onClick={() => setTab('outline')}
+          >
+            Outline ({headings.length})
+          </button>
+        </div>
+      )}
 
       {activeTab === 'chapters' && hasChapters && (
         <>

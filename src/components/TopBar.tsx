@@ -5,7 +5,6 @@ import {
   ChevronRight,
   Download,
   Eye,
-  FileText,
   FolderOpen,
   Moon,
   PanelLeft,
@@ -25,7 +24,6 @@ interface TopBarProps {
   isDirty: boolean;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
-  onOpenFile: () => void;
   onOpenFolder: () => void;
   canOpenFolder: boolean;
   canInstall: boolean;
@@ -59,7 +57,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   isDirty,
   sidebarOpen,
   onToggleSidebar,
-  onOpenFile,
   onOpenFolder,
   canOpenFolder,
   canInstall,
@@ -116,11 +113,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
-        <button className="icon-btn outline" onClick={onOpenFile} title="Open .docx File(s)">
-          <FileText size={16} />
-          <span className="topbar-btn-label">Open</span>
-        </button>
-
         {canOpenFolder && (
           <button className="icon-btn outline" onClick={onOpenFolder} title="Open Book Folder (Multiple Chapters)">
             <FolderOpen size={16} />
@@ -156,14 +148,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             />
 
             <span className="page-total-lbl">
-              {startPageNum > 1 ? (
-                <>
-                  / {endPageNum}
-                  <span className="topbar-btn-label"> ({totalPagesInDoc}p)</span>
-                </>
-              ) : (
-                `of ${totalPagesInDoc}`
-              )}
+              {startPageNum > 1 ? `/ ${endPageNum}` : `of ${totalPagesInDoc}`}
             </span>
 
             <button

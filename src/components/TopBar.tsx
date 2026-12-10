@@ -3,6 +3,7 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Download,
   Eye,
   FolderOpen,
@@ -37,8 +38,9 @@ interface TopBarProps {
   onNextPage: () => void;
   onJumpToPage: (displayPage: number) => void;
   zoom: number;
+  zoomMode: 'fit' | 'manual';
   onZoomChange: (z: number) => void;
-  onFitWidth: () => void;
+  onFitScreen: () => void;
   layoutMode: 'book' | 'scroll';
   onToggleLayoutMode: () => void;
   mode: 'view' | 'edit';
@@ -49,6 +51,7 @@ interface TopBarProps {
   onPrint: () => void;
   onSave: () => void;
   canSaveInPlace: boolean;
+  onHideTopbar: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -70,8 +73,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onNextPage,
   onJumpToPage,
   zoom,
+  zoomMode,
   onZoomChange,
-  onFitWidth,
+  onFitScreen,
   layoutMode,
   onToggleLayoutMode,
   mode,
@@ -82,6 +86,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onPrint,
   onSave,
   canSaveInPlace,
+  onHideTopbar,
 }) => {
   const [pageDraft, setPageDraft] = useState(String(currentPageNum));
 
@@ -164,12 +169,16 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="zoom-pill">
             <button
               className="edit-btn"
-              onClick={() => onZoomChange(Math.max(0.5, Number((zoom - 0.1).toFixed(2))))}
+              onClick={() => onZoomChange(Math.max(0.35, Number((zoom - 0.1).toFixed(2))))}
               title="Zoom Out"
             >
               <ZoomOut size={15} />
             </button>
-            <button className="zoom-lbl" onClick={onFitWidth} title="Click to Fit Width">
+            <button
+              className="zoom-lbl"
+              onClick={onFitScreen}
+              title={zoomMode === 'fit' ? 'Fit to Screen (active)' : 'Click to Fit to Screen'}
+            >
               {Math.round(zoom * 100)}%
             </button>
             <button
@@ -264,6 +273,15 @@ export const TopBar: React.FC<TopBarProps> = ({
               <span>{canSaveInPlace ? 'Save' : 'Export'}</span>
               {!canSaveInPlace && <span className="topbar-btn-label">.docx</span>}
               {isDirty && <span className="dirty-dot" title="Unsaved changes" />}
+            </button>
+
+            <button
+              className="icon-btn"
+              onClick={onHideTopbar}
+              title="Hide Top Bar (H)"
+              aria-label="Hide Top Bar"
+            >
+              <ChevronUp size={16} />
             </button>
           </>
         )}

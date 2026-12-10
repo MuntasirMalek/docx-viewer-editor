@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { EditBar, HIGHLIGHT_PALETTE } from './components/EditBar';
 import { PageCanvas } from './components/PageCanvas';
 import { SearchBar } from './components/SearchBar';
@@ -72,13 +72,13 @@ export function App() {
 
   const [mode, setMode] = useState<'view' | 'edit'>('view');
   const [layoutMode, setLayoutMode] = useState<'book' | 'scroll'>('book');
-  const [sidebarOpen, setSidebarOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1060 : true,
-  );
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(() =>
     typeof window !== 'undefined' ? localStorage.getItem('docx-viewer-dark') === '1' : false,
   );
   const [zoom, setZoom] = useState(1);
+  const [zoomMode, setZoomMode] = useState<'fit' | 'manual'>('fit');
+  const [topbarHidden, setTopbarHidden] = useState(false);
   const [currentPageNum, setCurrentPageNum] = useState(1);
   const [isDirty, setIsDirty] = useState(false);
   const [docVersion, setDocVersion] = useState(0);
@@ -92,6 +92,7 @@ export function App() {
   }, [darkMode]);
 
   const pendingChapterLandRef = useRef<'first' | 'last'>('first');
+  const shownHideHintRef = useRef(false);
 
   const [loadingMsg, setLoadingMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
@@ -128,24 +129,68 @@ export function App() {
     setToast({ msg, error });
   }, []);
 
+  const handleHideTopbar = useCallback(() => {
+    setTopbarHidden(true);
+    if (!shownHideHintRef.current) {
+      shownHideHintRef.current = true;
+      showToast('Top bar hidden — click ▾ at top-right or press Esc to show');
+    }
+  }, [showToast]);
+
+  const handleToggleTopbar = useCallback(() => {
+    setTopbarHidden((prev) => {
+      const next = !prev;
+      if (next && !shownHideHintRef.current) {
+        shownHideHintRef.current = true;
+        showToast('Top bar hidden — click ▾ at top-right or press Esc to show');
+      }
+      return next;
+    });
+  }, [showToast]);
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 3500);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Fit width helper (accounts for left/right arrow margins in book mode)
+  // Fit page to screen helper (whole page in Book mode, fit width in Scroll mode)
   const computeFitZoom = useCallback(
-    (pageWidthPx: number, overrideLayout?: 'book' | 'scroll') => {
+    (pageWidthPx: number, pageHeightPx: number, overrideLayout?: 'book' | 'scroll') => {
       const vp = viewportRef.current;
-      if (!vp) return 1;
+      if (!vp || vp.clientWidth === 0 || vp.clientHeight === 0) return 1;
       const lm = overrideLayout ?? layoutMode;
-      const hPad = lm === 'book' && vp.clientWidth > 680 ? 140 : 48;
-      const avail = Math.max(300, vp.clientWidth - hPad);
-      return Number(Math.min(1.35, Math.max(0.55, avail / pageWidthPx)).toFixed(2));
+      const isWide = vp.clientWidth > 680;
+      const hPad = lm === 'book' && isWide ? 148 : 36;
+      const vPad = lm === 'book' ? (isWide ? 36 : 92) : 40;
+      const availW = Math.max(240, vp.clientWidth - hPad);
+      const availH = Math.max(240, vp.clientHeight - vPad);
+      const widthRatio = availW / pageWidthPx;
+      const heightRatio = availH / pageHeightPx;
+      const raw = lm === 'book' ? Math.min(widthRatio, heightRatio) : Math.min(1.35, widthRatio);
+      return Math.floor(Math.min(2.0, Math.max(0.35, raw)) * 100) / 100;
     },
     [layoutMode],
   );
+
+  useEffect(() => {
+    if (!doc || zoomMode !== 'fit') return;
+    const vp = viewportRef.current;
+    if (!vp) return;
+
+    const applyFit = () => {
+      const next = computeFitZoom(doc.section.pageWidthPx, doc.section.pageHeightPx, layoutMode);
+      setZoom((prev) => (Math.abs(prev - next) >= 0.01 ? next : prev));
+    };
+
+    const rafId = requestAnimationFrame(applyFit);
+    const ro = new ResizeObserver(applyFit);
+    ro.observe(vp);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [doc, zoomMode, layoutMode, computeFitZoom]);
 
   const runPagination = useCallback(async (targetDoc: DocxPackage, overrideStart?: number) => {
     const res = await paginateDocument(targetDoc, overrideStart);
@@ -216,8 +261,6 @@ export function App() {
         requestAnimationFrame(() => {
           if (viewportRef.current) {
             viewportRef.current.scrollTop = 0;
-            const fit = computeFitZoom(parsed.section.pageWidthPx);
-            setZoom((prev) => (prev === 1 ? Math.min(1.15, fit) : prev));
           }
         });
       } catch (err) {
@@ -227,7 +270,7 @@ export function App() {
         setLoadingMsg(null);
       }
     },
-    [computeFitZoom, showToast],
+    [showToast],
   );
 
   const ingestFileItems = useCallback(
@@ -261,7 +304,6 @@ export function App() {
             summaries,
             summaries[0].id,
           );
-          if (summaries.length > 1 && window.innerWidth >= 1060) setSidebarOpen(true);
         }
       } finally {
         setLoadingMsg(null);
@@ -1096,25 +1138,33 @@ export function App() {
           e.preventDefault();
           handleUndo();
         }
-      } else if (layoutMode === 'book' && docRef.current && !mod && !e.altKey) {
+      } else if (docRef.current && !mod && !e.altKey) {
         const target = e.target as HTMLElement | null;
         const insideEditable =
           Boolean(target?.isContentEditable) ||
           ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName || '');
         if (!insideEditable) {
-          if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+          if (e.key === 'Escape' && topbarHidden) {
             e.preventDefault();
-            handlePrevPage();
-          } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+            setTopbarHidden(false);
+          } else if (e.key.toLowerCase() === 'h') {
             e.preventDefault();
-            handleNextPage();
+            handleToggleTopbar();
+          } else if (layoutMode === 'book') {
+            if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+              e.preventDefault();
+              handlePrevPage();
+            } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+              e.preventDefault();
+              handleNextPage();
+            }
           }
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleNextPage, handlePrevPage, handleRedo, handleSave, handleUndo, layoutMode, mode]);
+  }, [handleNextPage, handlePrevPage, handleRedo, handleSave, handleToggleTopbar, handleUndo, layoutMode, mode, topbarHidden]);
 
   // Warn before closing tab with unsaved changes
   useEffect(() => {
@@ -1175,52 +1225,73 @@ export function App() {
         }}
       />
 
-      <TopBar
-        hasDoc={Boolean(doc)}
-        fileName={doc?.fileName || ''}
-        isDirty={isDirty}
-        sidebarOpen={sidebarOpen}
-        onToggleSidebar={() => setSidebarOpen((s) => !s)}
-        onOpenFolder={handleOpenFolder}
-        canOpenFolder={hasDirectoryPicker()}
-        canInstall={Boolean(installPrompt)}
-        onInstallApp={handleInstallApp}
-        currentPageNum={currentPageNum}
-        startPageNum={doc?.section.startPage ?? 1}
-        totalPagesInDoc={pages.length}
-        canPrevPage={canPrevPage}
-        canNextPage={canNextPage}
-        onPrevPage={handlePrevPage}
-        onNextPage={handleNextPage}
-        onJumpToPage={handleJumpToPage}
-        zoom={zoom}
-        onZoomChange={setZoom}
-        onFitWidth={() => doc && setZoom(computeFitZoom(doc.section.pageWidthPx))}
-        layoutMode={layoutMode}
-        onToggleLayoutMode={() => {
-          const next = layoutMode === 'book' ? 'scroll' : 'book';
-          setLayoutMode(next);
-          if (doc) setZoom(computeFitZoom(doc.section.pageWidthPx, next));
-          if (next === 'scroll') {
-            requestAnimationFrame(() => handleJumpToPage(currentPageNum));
-          } else {
-            viewportRef.current?.scrollTo({ top: 0 });
-          }
-        }}
-        mode={mode}
-        onModeChange={(m) => {
-          setMode(m);
-          setFloatingPill(null);
-        }}
-        darkMode={darkMode}
-        onToggleDarkMode={() => setDarkMode((d) => !d)}
-        onToggleSearch={() => setSearchOpen((o) => !o)}
-        onPrint={() => window.print()}
-        onSave={handleSave}
-        canSaveInPlace={canSaveInPlace}
-      />
+      {!(doc && topbarHidden) && (
+        <TopBar
+          hasDoc={Boolean(doc)}
+          fileName={doc?.fileName || ''}
+          isDirty={isDirty}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen((s) => !s)}
+          onOpenFolder={handleOpenFolder}
+          canOpenFolder={hasDirectoryPicker()}
+          canInstall={Boolean(installPrompt)}
+          onInstallApp={handleInstallApp}
+          currentPageNum={currentPageNum}
+          startPageNum={doc?.section.startPage ?? 1}
+          totalPagesInDoc={pages.length}
+          canPrevPage={canPrevPage}
+          canNextPage={canNextPage}
+          onPrevPage={handlePrevPage}
+          onNextPage={handleNextPage}
+          onJumpToPage={handleJumpToPage}
+          zoom={zoom}
+          zoomMode={zoomMode}
+          onZoomChange={(z) => {
+            setZoomMode('manual');
+            setZoom(z);
+          }}
+          onFitScreen={() => {
+            setZoomMode('fit');
+            if (doc) setZoom(computeFitZoom(doc.section.pageWidthPx, doc.section.pageHeightPx));
+          }}
+          layoutMode={layoutMode}
+          onToggleLayoutMode={() => {
+            const next = layoutMode === 'book' ? 'scroll' : 'book';
+            setLayoutMode(next);
+            setZoomMode('fit');
+            if (next === 'scroll') {
+              requestAnimationFrame(() => handleJumpToPage(currentPageNum));
+            } else {
+              viewportRef.current?.scrollTo({ top: 0 });
+            }
+          }}
+          mode={mode}
+          onModeChange={(m) => {
+            setMode(m);
+            setFloatingPill(null);
+          }}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onToggleSearch={() => setSearchOpen((o) => !o)}
+          onPrint={() => window.print()}
+          onSave={handleSave}
+          canSaveInPlace={canSaveInPlace}
+          onHideTopbar={handleHideTopbar}
+        />
+      )}
 
-      {doc && mode === 'edit' && (
+      {doc && topbarHidden && (
+        <button
+          className="show-topbar-btn"
+          onClick={() => setTopbarHidden(false)}
+          title="Show Top Bar (H / Esc)"
+          aria-label="Show Top Bar"
+        >
+          <ChevronDown size={16} />
+        </button>
+      )}
+
+      {doc && mode === 'edit' && !topbarHidden && (
         <EditBar
           canUndo={undoStack.length > 0}
           canRedo={redoStack.length > 0}

@@ -7,6 +7,10 @@
   contain-intrinsic-size: 794px 1122px;
 }
 
+.book-mode {
+  margin: auto 0;
+}
+
 .book-mode .docx-page-slot:not(.is-active-page) {
   display: none;
 }
@@ -195,13 +199,17 @@ mark[data-search-hl='1'].current-match {
   .note-popover,
   .floating-hl-pill,
   .book-nav-btn,
-  .book-page-pill,
+  .show-topbar-btn,
   .toast,
   .loading-banner {
     display: none !important;
   }
 
-  .book-mode .docx-page-slot:not(.is-active-page) {
+  .book-mode {
+  margin: auto 0;
+}
+
+.book-mode .docx-page-slot:not(.is-active-page) {
     display: block !important;
   }
 

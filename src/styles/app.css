@@ -98,16 +98,47 @@ body,
 }
 
 .topbar-left {
-  flex: 0 0 auto;
+  flex: 1 1 0;
+  min-width: max-content;
 }
 
 .topbar-center {
   flex: 0 0 auto;
+  justify-content: center;
 }
 
 .topbar-right {
-  flex: 0 0 auto;
+  flex: 1 1 0;
+  min-width: max-content;
   justify-content: flex-end;
+}
+
+.show-topbar-btn {
+  position: fixed;
+  top: 8px;
+  right: 12px;
+  z-index: 65;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-chrome);
+  color: var(--text-muted);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  opacity: 0.6;
+  transition: opacity 0.15s, background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.show-topbar-btn:hover {
+  opacity: 1;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
 }
 
 .icon-btn {
@@ -756,7 +787,7 @@ body,
 }
 
 .viewport.is-book-mode {
-  padding: 22px 68px 32px;
+  padding: 16px 68px;
 }
 
 .book-nav-btn {

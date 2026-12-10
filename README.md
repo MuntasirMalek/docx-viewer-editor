@@ -14,6 +14,16 @@ A fast, zero-server, 100% browser-based **PDF-style paginated DOCX viewer and lo
 - **Lossless Surgical `.docx` Save (`Ctrl/Cmd + S`)**: Only edited paragraphs are patched back into `word/document.xml`; tables, styles, borders, fonts, headers, footers, and embedded images remain untouched. Uses the File System Access API for in-place saving in Chromium browsers (and automatic `.docx` download in Safari/Firefox).
 - **100% Private**: Everything runs locally in your browser; no documents ever leave your device.
 
+## Open `.docx` on Double-Click (macOS Finder / Windows)
+
+Because this app registers a PWA `.docx` File Handler (`manifest.webmanifest` + `launchQueue`) and offline Service Worker:
+
+1. Open **https://muntasirmalek.github.io/docx-viewer-editor/** in **Google Chrome** or **Brave**.
+2. Click **Install App** (or the `⊕` install icon in the address bar).
+3. On macOS: right-click any `.docx` file → **Get Info** → **Open with:** choose **DOCX Reader & Editor** → click **Change All…**.
+
+From then on, double-clicking any `.docx` file opens it directly in its own standalone window (even offline), and `Cmd + S` saves straight back to the file.
+
 ## Keyboard Shortcuts
 
 - `Ctrl / Cmd + S` — Save / Export `.docx`

@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { FileText, FolderOpen, Upload } from 'lucide-react';
+import { Download, FileText, FolderOpen, Upload } from 'lucide-react';
 
 interface WelcomeScreenProps {
   onOpenFile: () => void;
   onOpenFolder: () => void;
   canOpenFolder: boolean;
+  canInstall: boolean;
+  onInstallApp: () => void;
   onDropFiles: (files: File[]) => void;
 }
 
@@ -12,6 +14,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onOpenFile,
   onOpenFolder,
   canOpenFolder,
+  canInstall,
+  onInstallApp,
   onDropFiles,
 }) => {
   const [dragging, setDragging] = useState(false);
@@ -58,6 +62,13 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             <button className="welcome-btn" onClick={onOpenFolder}>
               <FolderOpen size={17} />
               <span>Open Book Folder</span>
+            </button>
+          )}
+
+          {canInstall && (
+            <button className="welcome-btn" onClick={onInstallApp}>
+              <Download size={17} />
+              <span>Install as Mac App</span>
             </button>
           )}
         </div>

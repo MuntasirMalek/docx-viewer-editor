@@ -3,6 +3,7 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Download,
   Eye,
   FileText,
   FolderOpen,
@@ -27,6 +28,8 @@ interface TopBarProps {
   onOpenFile: () => void;
   onOpenFolder: () => void;
   canOpenFolder: boolean;
+  canInstall: boolean;
+  onInstallApp: () => void;
   currentPageNum: number;
   startPageNum: number;
   totalPagesInDoc: number;
@@ -59,6 +62,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenFile,
   onOpenFolder,
   canOpenFolder,
+  canInstall,
+  onInstallApp,
   currentPageNum,
   startPageNum,
   totalPagesInDoc,
@@ -219,6 +224,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               {layoutMode === 'book' ? <BookOpen size={16} /> : <ScrollText size={16} />}
             </button>
           </>
+        )}
+
+        {canInstall && (
+          <button
+            className="icon-btn outline"
+            onClick={onInstallApp}
+            title="Install as Standalone App (enables macOS Finder Open With)"
+          >
+            <Download size={15} />
+            <span className="topbar-btn-label">Install App</span>
+          </button>
         )}
 
         <button

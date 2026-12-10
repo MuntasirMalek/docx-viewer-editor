@@ -44,6 +44,19 @@ interface FloatingPillState {
   pId: string;
 }
 
+interface LaunchParamsLike {
+  files?: FileSystemFileHandle[];
+}
+
+interface LaunchQueueLike {
+  setConsumer: (consumer: (params: LaunchParamsLike) => void | Promise<void>) => void;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 export function App() {
   const [doc, setDoc] = useState<DocxPackage | null>(null);
   const [pages, setPages] = useState<PaginatedPage[]>([]);
@@ -78,6 +91,7 @@ export function App() {
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
   const [isSyncingBook, setIsSyncingBook] = useState(false);
   const [syncProgressText, setSyncProgressText] = useState('');
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   // Editing state
   const [activePId, setActivePId] = useState<string | null>(null);
@@ -244,6 +258,61 @@ export function App() {
     },
     [loadSingleBuffer],
   );
+
+  const ingestItemsRef = useRef(ingestFileItems);
+  ingestItemsRef.current = ingestFileItems;
+
+  // Handle macOS Finder "Open With" / double-click launches via PWA File Handling API
+  useEffect(() => {
+    const win = window as unknown as { launchQueue?: LaunchQueueLike };
+    if (!win.launchQueue?.setConsumer) return;
+    win.launchQueue.setConsumer(async (launchParams) => {
+      const handles = launchParams?.files;
+      if (!handles || handles.length === 0) return;
+      const items: Array<{ fileName: string; fileHandle?: FileSystemFileHandle; file: File }> = [];
+      for (const handle of handles) {
+        if (handle.kind !== 'file') continue;
+        try {
+          const file = await handle.getFile();
+          if (file.name.toLowerCase().endsWith('.docx') && !file.name.startsWith('~$')) {
+            items.push({ fileName: file.name, fileHandle: handle, file });
+          }
+        } catch {
+          // Skip unreadable handle
+        }
+      }
+      if (items.length > 0) {
+        await ingestItemsRef.current(items);
+      }
+    });
+  }, []);
+
+  // Capture browser PWA install prompt
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setInstallPrompt(null);
+      showToast('Installed! Now select "DOCX Reader & Editor" in Finder → Get Info → Open with.');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, [showToast]);
+
+  const handleInstallApp = useCallback(async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const res = await installPrompt.userChoice;
+    if (res.outcome === 'accepted') {
+      setInstallPrompt(null);
+    }
+  }, [installPrompt]);
 
   const handleOpenFile = useCallback(async () => {
     if (hasFileSystemPicker()) {
@@ -941,6 +1010,8 @@ export function App() {
         onOpenFile={handleOpenFile}
         onOpenFolder={handleOpenFolder}
         canOpenFolder={hasDirectoryPicker()}
+        canInstall={Boolean(installPrompt)}
+        onInstallApp={handleInstallApp}
         currentPageNum={currentPageNum}
         startPageNum={doc?.section.startPage ?? 1}
         totalPagesInDoc={pages.length}
@@ -1029,6 +1100,8 @@ export function App() {
           onOpenFile={handleOpenFile}
           onOpenFolder={handleOpenFolder}
           canOpenFolder={hasDirectoryPicker()}
+          canInstall={Boolean(installPrompt)}
+          onInstallApp={handleInstallApp}
           onDropFiles={(files) => ingestFileItems(files.map((f) => ({ fileName: f.name, file: f })))}
         />
       ) : (

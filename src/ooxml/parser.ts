@@ -963,7 +963,11 @@ export async function parseDocxArrayBuffer(
   const documentXml = parser.parseFromString(docXmlStr, 'application/xml');
 
   const relsStr = (await zip.file('word/_rels/document.xml.rels')?.async('string')) || null;
+  const documentRelsXml = relsStr ? parser.parseFromString(relsStr, 'application/xml') : null;
   const documentRels = parseRelsMap(relsStr);
+
+  const ctStr = (await zip.file('[Content_Types].xml')?.async('string')) || null;
+  const contentTypesXml = ctStr ? parser.parseFromString(ctStr, 'application/xml') : null;
 
   const stylesStr = (await zip.file('word/styles.xml')?.async('string')) || null;
   const stylesXml = stylesStr ? parser.parseFromString(stylesStr, 'application/xml') : null;
@@ -1044,6 +1048,8 @@ export async function parseDocxArrayBuffer(
     fileHandle,
     zip,
     documentXml,
+    documentRelsXml,
+    contentTypesXml,
     documentRels,
     stylesXml,
     numberingXml,

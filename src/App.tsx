@@ -22,13 +22,19 @@ import { paginateDocument } from './ooxml/paginator';
 import { disposeDocxPackage, parseDocxArrayBuffer } from './ooxml/parser';
 import {
   ParagraphSnapshot,
+  TextStyleKind,
+  applyParagraphAlign,
+  applyParagraphLineSpacing,
+  applyParagraphStyle,
   captureParagraphSnapshot,
+  clearParagraphOrSelectionFormatting,
   exportDocxBlob,
-  insertStudyNoteAfter,
+  insertImageIntoDoc,
   patchParagraphElement,
   restoreParagraphSnapshot,
   setStartPageNumber,
   toggleCheckboxHtml,
+  toggleParagraphList,
 } from './ooxml/serializer';
 import { BookChapterSummary, DocxPackage, PaginatedPage } from './ooxml/types';
 
@@ -98,9 +104,14 @@ export function App() {
   const activeSnapshotRef = useRef<ParagraphSnapshot | null>(null);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [redoStack, setRedoStack] = useState<UndoEntry[]>([]);
-  const [noteDialogOpen, setNoteDialogOpen] = useState(false);
-  const [noteDraft, setNoteDraft] = useState('');
   const [floatingPill, setFloatingPill] = useState<FloatingPillState | null>(null);
+
+  const [activeStyle, setActiveStyle] = useState<TextStyleKind>('Normal');
+  const [activeFont, setActiveFont] = useState('Calibri');
+  const [activeFontSize, setActiveFontSize] = useState(11);
+  const [activeTextColor, setActiveTextColor] = useState('#1e293b');
+  const [activeHighlightColor, setActiveHighlightColor] = useState('#fef08a');
+  const [activeAlign, setActiveAlign] = useState<'left' | 'center' | 'right' | 'justify'>('left');
 
   // Search state
   const [searchOpen, setSearchOpen] = useState(false);
@@ -549,9 +560,40 @@ export function App() {
   );
 
   // Editing + Undo/Redo handlers
-  const handleFocusParagraph = useCallback((pId: string) => {
-    setActivePId(pId);
+  const syncToolbarStateForParagraph = useCallback((pId: string, el?: HTMLElement | null) => {
+    if (!docRef.current) return;
+    const model = docRef.current.paragraphModels.get(pId);
+    if (!model) return;
+    const st = model.styleId;
+    if (st === 'Title' || st === 'Heading1' || st === 'Heading2' || st === 'Heading3') {
+      setActiveStyle(st);
+    } else {
+      setActiveStyle('Normal');
+    }
+    const al = model.cssStyle.textAlign;
+    if (al === 'center' || al === 'right' || al === 'justify' || al === 'left') {
+      setActiveAlign(al);
+    } else {
+      setActiveAlign('left');
+    }
+    if (el) {
+      const cs = getComputedStyle(el);
+      const px = parseFloat(cs.fontSize);
+      if (Number.isFinite(px) && px > 0) {
+        setActiveFontSize(Math.round(((px * 72) / 96) * 2) / 2);
+      }
+      const primary = cs.fontFamily?.split(',')[0]?.trim().replace(/^['"]|['"]$/g, '');
+      if (primary) setActiveFont(primary);
+    }
   }, []);
+
+  const handleFocusParagraph = useCallback(
+    (pId: string, el: HTMLElement) => {
+      setActivePId(pId);
+      syncToolbarStateForParagraph(pId, el);
+    },
+    [syncToolbarStateForParagraph],
+  );
 
   const handleBeginParagraphSnapshot = useCallback((pId: string) => {
     if (!docRef.current) return;
@@ -631,7 +673,7 @@ export function App() {
   };
 
   const handleExecFormat = useCallback(
-    (cmd: 'bold' | 'italic' | 'underline' | 'strikeThrough') => {
+    (cmd: 'bold' | 'italic' | 'underline') => {
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0) return;
       const pEl = findEnclosingParagraph(sel.anchorNode);
@@ -649,6 +691,7 @@ export function App() {
 
   const handleTextColor = useCallback(
     (hex: string) => {
+      setActiveTextColor(hex);
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0) return;
       const pEl = findEnclosingParagraph(sel.anchorNode);
@@ -714,8 +757,24 @@ export function App() {
     [commitUndoPair],
   );
 
+  const resolveTargetParagraphId = useCallback((): string | null => {
+    const sel = window.getSelection();
+    const selP = sel && sel.rangeCount > 0 ? findEnclosingParagraph(sel.anchorNode) : null;
+    if (selP) {
+      const id = selP.getAttribute('data-pid');
+      if (id) return id;
+    }
+    if (activePId && docRef.current?.paragraphNodes.has(activePId)) return activePId;
+    const curPageObj = pages.find((p) => p.displayPageNum === currentPageNum) || pages[0];
+    const firstPara = curPageObj?.slices.find((s) => s.kind === 'paragraph');
+    if (firstPara && firstPara.kind === 'paragraph') return firstPara.block.pId;
+    const anyPara = docRef.current?.bodyBlocks.find((b) => b.kind === 'paragraph');
+    return anyPara && anyPara.kind === 'paragraph' ? anyPara.pId : null;
+  }, [activePId, currentPageNum, pages]);
+
   const handleHighlight = useCallback(
     (hlName: string, hex: string) => {
+      if (hex) setActiveHighlightColor(hex);
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
         showToast('Select some text first to highlight', false);
@@ -761,60 +820,175 @@ export function App() {
     });
   }, [mode]);
 
-  const handleInsertNote = useCallback(async () => {
-    if (!docRef.current) return;
-    const text = noteDraft.trim();
-    if (!text) return;
-
-    let anchor = activePId;
-    if (!anchor) {
-      const curPageObj = pages.find((p) => p.displayPageNum === currentPageNum) || pages[0];
-      const firstPara = curPageObj?.slices.find((s) => s.kind === 'paragraph');
-      if (firstPara && firstPara.kind === 'paragraph') {
-        anchor = firstPara.block.pId;
-      } else {
-        const anyPara = docRef.current.bodyBlocks.find((b) => b.kind === 'paragraph');
-        if (anyPara && anyPara.kind === 'paragraph') anchor = anyPara.pId;
+  const wrapOrApplyInlineCss = useCallback(
+    (prop: 'fontFamily' | 'fontSize', cssVal: string) => {
+      if (!docRef.current) return;
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+        const range = sel.getRangeAt(0);
+        const startP = findEnclosingParagraph(range.startContainer);
+        const endP = findEnclosingParagraph(range.endContainer);
+        if (startP && startP === endP) {
+          const pId = startP.getAttribute('data-pid');
+          if (!pId) return;
+          const before = captureParagraphSnapshot(docRef.current, pId);
+          const span = document.createElement('span');
+          span.style[prop] = cssVal;
+          try {
+            span.appendChild(range.extractContents());
+            range.insertNode(span);
+            sel.removeAllRanges();
+            patchParagraphElement(docRef.current, pId, startP);
+            commitUndoPair(before, pId);
+            setIsDirty(true);
+            return;
+          } catch {
+            // Fall through to whole-paragraph update
+          }
+        }
       }
-    }
-    if (!anchor) return;
 
-    insertStudyNoteAfter(docRef.current, anchor, text);
-    setNoteDraft('');
-    setNoteDialogOpen(false);
+      const targetId = resolveTargetParagraphId();
+      if (!targetId) return;
+      const model = docRef.current.paragraphModels.get(targetId);
+      const pDom = viewportRef.current?.querySelector(`[data-pid="${targetId}"]`) as HTMLElement | null;
+      if (!model) return;
+      const before = captureParagraphSnapshot(docRef.current, targetId);
+      const tmp = document.createElement('div');
+      tmp.innerHTML = model.html;
+      tmp.querySelectorAll('span[style]').forEach((sp) => {
+        (sp as HTMLElement).style[prop] = '';
+      });
+      const wrap = document.createElement('span');
+      wrap.style[prop] = cssVal;
+      while (tmp.firstChild) wrap.appendChild(tmp.firstChild);
+      tmp.appendChild(wrap);
+      model.cssStyle = { ...model.cssStyle, [prop]: cssVal };
+      patchParagraphElement(docRef.current, targetId, tmp);
+      if (pDom) pDom.style[prop] = cssVal;
+      commitUndoPair(before, targetId);
+      setIsDirty(true);
+      setDocVersion((v) => v + 1);
+    },
+    [commitUndoPair, resolveTargetParagraphId],
+  );
+
+  const handleStyleChange = useCallback(
+    async (styleKind: TextStyleKind) => {
+      const pId = resolveTargetParagraphId();
+      if (!pId || !docRef.current) return;
+      const before = captureParagraphSnapshot(docRef.current, pId);
+      applyParagraphStyle(docRef.current, pId, styleKind);
+      setActiveStyle(styleKind);
+      commitUndoPair(before, pId);
+      setIsDirty(true);
+      await runPagination(docRef.current);
+      setDocVersion((v) => v + 1);
+    },
+    [commitUndoPair, resolveTargetParagraphId, runPagination],
+  );
+
+  const handleFontFamilyChange = useCallback(
+    (font: string) => {
+      setActiveFont(font);
+      wrapOrApplyInlineCss('fontFamily', `'${font}', 'Inter', 'Hind Siliguri', sans-serif`);
+    },
+    [wrapOrApplyInlineCss],
+  );
+
+  const handleFontSizeChange = useCallback(
+    async (pt: number) => {
+      setActiveFontSize(pt);
+      wrapOrApplyInlineCss('fontSize', `${pt}pt`);
+      if (docRef.current) {
+        await runPagination(docRef.current);
+        setDocVersion((v) => v + 1);
+      }
+    },
+    [runPagination, wrapOrApplyInlineCss],
+  );
+
+  const handleAlignChange = useCallback(
+    (align: 'left' | 'center' | 'right' | 'justify') => {
+      const pId = resolveTargetParagraphId();
+      if (!pId || !docRef.current) return;
+      const before = captureParagraphSnapshot(docRef.current, pId);
+      applyParagraphAlign(docRef.current, pId, align);
+      setActiveAlign(align);
+      commitUndoPair(before, pId);
+      setIsDirty(true);
+      setDocVersion((v) => v + 1);
+    },
+    [commitUndoPair, resolveTargetParagraphId],
+  );
+
+  const handleLineSpacingChange = useCallback(
+    async (lineMult: number) => {
+      const pId = resolveTargetParagraphId();
+      if (!pId || !docRef.current) return;
+      const before = captureParagraphSnapshot(docRef.current, pId);
+      applyParagraphLineSpacing(docRef.current, pId, lineMult);
+      commitUndoPair(before, pId);
+      setIsDirty(true);
+      await runPagination(docRef.current);
+      setDocVersion((v) => v + 1);
+    },
+    [commitUndoPair, resolveTargetParagraphId, runPagination],
+  );
+
+  const handleToggleList = useCallback(
+    async (listType: 'checklist' | 'bullet' | 'number') => {
+      const pId = resolveTargetParagraphId();
+      if (!pId || !docRef.current) return;
+      const before = captureParagraphSnapshot(docRef.current, pId);
+      toggleParagraphList(docRef.current, pId, listType);
+      commitUndoPair(before, pId);
+      setIsDirty(true);
+      await runPagination(docRef.current);
+      setDocVersion((v) => v + 1);
+    },
+    [commitUndoPair, resolveTargetParagraphId, runPagination],
+  );
+
+  const handleClearFormatting = useCallback(async () => {
+    const pId = resolveTargetParagraphId();
+    if (!pId || !docRef.current) return;
+    const pDom = viewportRef.current?.querySelector(`[data-pid="${pId}"]`) as HTMLElement | null;
+    if (!pDom) return;
+    const sel = window.getSelection();
+    const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+    const before = captureParagraphSnapshot(docRef.current, pId);
+    clearParagraphOrSelectionFormatting(docRef.current, pId, pDom, range);
+    commitUndoPair(before, pId);
     setIsDirty(true);
     await runPagination(docRef.current);
     setDocVersion((v) => v + 1);
-    showToast('Study note added');
-  }, [activePId, currentPageNum, noteDraft, pages, runPagination, showToast]);
+  }, [commitUndoPair, resolveTargetParagraphId, runPagination]);
 
-  const handleApplyStartPage = useCallback(
-    async (newStart: number) => {
+  const handleInsertImage = useCallback(
+    async (file: File) => {
       if (!docRef.current) return;
-      setStartPageNumber(docRef.current, newStart);
-      const res = await runPagination(docRef.current, newStart);
-      setCurrentPageNum(res.pages[0]?.displayPageNum ?? newStart);
-      setIsDirty(true);
-      setDocVersion((v) => v + 1);
-      setChapters((prev) =>
-        prev.map((c) =>
-          c.id === activeChapterId ? { ...c, startPage: newStart, pageCount: res.pages.length, dirty: true } : c,
-        ),
-      );
-      showToast(`Chapter start page updated to ${newStart}`);
+      const anchor = resolveTargetParagraphId();
+      setLoadingMsg('Inserting image...');
+      try {
+        const newPId = await insertImageIntoDoc(docRef.current, anchor, file);
+        if (newPId) {
+          setIsDirty(true);
+          const res = await runPagination(docRef.current);
+          setDocVersion((v) => v + 1);
+          setChapters((prev) =>
+            prev.map((c) => (c.id === activeChapterId ? { ...c, pageCount: res.pages.length, dirty: true } : c)),
+          );
+          showToast(`Inserted "${file.name}"`);
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to insert image', true);
+      } finally {
+        setLoadingMsg(null);
+      }
     },
-    [activeChapterId, runPagination, showToast],
+    [activeChapterId, resolveTargetParagraphId, runPagination, showToast],
   );
-
-  const handleReflow = useCallback(async () => {
-    if (!docRef.current) return;
-    const res = await runPagination(docRef.current);
-    setDocVersion((v) => v + 1);
-    setChapters((prev) =>
-      prev.map((c) => (c.id === activeChapterId ? { ...c, pageCount: res.pages.length } : c)),
-    );
-    showToast(`Paginated cleanly (${res.pages.length} pages)`);
-  }, [activeChapterId, runPagination, showToast]);
 
   // Search implementation using CSS Custom Highlight API (non-destructive)
   useEffect(() => {
@@ -1053,34 +1227,24 @@ export function App() {
           canRedo={redoStack.length > 0}
           onUndo={handleUndo}
           onRedo={handleRedo}
+          activeStyle={activeStyle}
+          onStyleChange={handleStyleChange}
+          activeFont={activeFont}
+          onFontFamilyChange={handleFontFamilyChange}
+          activeFontSize={activeFontSize}
+          onFontSizeChange={handleFontSizeChange}
+          activeTextColor={activeTextColor}
+          activeHighlightColor={activeHighlightColor}
+          activeAlign={activeAlign}
           onExecFormat={handleExecFormat}
           onTextColor={handleTextColor}
           onHighlight={handleHighlight}
-          onOpenNoteDialog={() => setNoteDialogOpen((o) => !o)}
-          startPage={doc.section.startPage}
-          onApplyStartPage={handleApplyStartPage}
-          onReflow={handleReflow}
+          onInsertImage={handleInsertImage}
+          onAlignChange={handleAlignChange}
+          onLineSpacingChange={handleLineSpacingChange}
+          onToggleList={handleToggleList}
+          onClearFormatting={handleClearFormatting}
         />
-      )}
-
-      {noteDialogOpen && (
-        <div className="note-popover">
-          <strong style={{ fontSize: '13px' }}>Add Study Note Below Current Paragraph</strong>
-          <textarea
-            placeholder="Write a quick Bangla/English study note or mnemonic..."
-            value={noteDraft}
-            onChange={(e) => setNoteDraft(e.target.value)}
-            autoFocus
-          />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-            <button className="icon-btn outline" onClick={() => setNoteDialogOpen(false)}>
-              Cancel
-            </button>
-            <button className="icon-btn primary" onClick={handleInsertNote}>
-              Insert Note
-            </button>
-          </div>
-        </div>
       )}
 
       {searchOpen && doc && (

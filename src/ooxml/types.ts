@@ -190,6 +190,8 @@ export interface DocxPackage {
   fileHandle?: FileSystemFileHandle;
   zip: JSZip;
   documentXml: Document;
+  documentRelsXml: Document | null;
+  contentTypesXml: Document | null;
   documentRels: Map<string, string>;
   stylesXml: Document | null;
   numberingXml: Document | null;

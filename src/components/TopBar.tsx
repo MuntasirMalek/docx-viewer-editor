@@ -127,13 +127,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="topbar-btn-label">Folder</span>
           </button>
         )}
-
-        {hasDoc && (
-          <div className="file-badge" title={fileName}>
-            <span className="file-badge-name">{fileName}</span>
-            {isDirty && <span className="dirty-dot" title="Unsaved changes" />}
-          </div>
-        )}
       </div>
 
       {hasDoc && (
@@ -274,11 +267,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               className="icon-btn primary"
               onClick={onSave}
-              title={canSaveInPlace ? 'Save changes directly to .docx (Ctrl/Cmd + S)' : 'Download updated .docx'}
+              title={
+                fileName
+                  ? `${canSaveInPlace ? 'Save' : 'Export'} "${fileName}" (Ctrl/Cmd + S)`
+                  : canSaveInPlace
+                    ? 'Save changes directly to .docx (Ctrl/Cmd + S)'
+                    : 'Download updated .docx'
+              }
             >
               <Save size={15} />
               <span>{canSaveInPlace ? 'Save' : 'Export'}</span>
               {!canSaveInPlace && <span className="topbar-btn-label">.docx</span>}
+              {isDirty && <span className="dirty-dot" title="Unsaved changes" />}
             </button>
           </>
         )}

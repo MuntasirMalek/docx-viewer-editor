@@ -289,39 +289,39 @@ body,
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
 }
 
-/* Simple On-Top Edit Bar */
+/* Google Docs-Style On-Top Edit Bar */
 .editbar {
-  min-height: 42px;
+  min-height: 40px;
   background: var(--bg-chrome-alt);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 3px;
   padding: 4px 12px;
-  z-index: 25;
+  z-index: 28;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.edit-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--border-strong);
+  margin: 0 4px;
   flex-shrink: 0;
 }
 
-.edit-tool-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  background: var(--bg-chrome);
-  border: 1px solid var(--border-subtle);
-  border-radius: 7px;
-  padding: 2px 4px;
-}
-
-.edit-btn {
+.edit-btn,
+.docs-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
   height: 28px;
   min-width: 28px;
-  padding: 0 7px;
+  padding: 0 6px;
   border: none;
   border-radius: 5px;
   background: transparent;
@@ -330,23 +330,192 @@ body,
   font-weight: 600;
   font-family: inherit;
   cursor: pointer;
+  transition: background 0.1s, color 0.1s;
 }
 
-.edit-btn:hover:not(:disabled) {
+.docs-btn.compact {
+  min-width: 22px;
+  padding: 0 4px;
+  height: 24px;
+}
+
+.edit-btn:hover:not(:disabled),
+.docs-btn:hover:not(:disabled),
+.docs-btn.open,
+.docs-btn.active {
   background: var(--accent-soft);
   color: var(--accent);
 }
 
-.edit-btn:disabled {
+.edit-btn:disabled,
+.docs-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }
 
+.docs-btn.color-btn {
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 6px;
+}
+
+.text-color-a {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 14px;
+}
+
+.color-bar {
+  width: 16px;
+  height: 3px;
+  border-radius: 1.5px;
+}
+
+.edit-dd-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.docs-dd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.docs-dd-btn:hover,
+.docs-dd-btn.open {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.docs-dd-btn.font-dd {
+  min-width: 102px;
+}
+
+.docs-dd-btn.align-dd {
+  padding: 0 6px;
+  gap: 3px;
+}
+
+.docs-dd-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 96px;
+}
+
+.edit-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 158px;
+  background: var(--bg-chrome);
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+  padding: 5px;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.edit-dropdown-menu.swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 22px);
+  gap: 6px;
+  padding: 8px;
+  min-width: auto;
+}
+
+.edit-dropdown-menu.align-menu {
+  flex-direction: row;
+  min-width: auto;
+  padding: 4px;
+  gap: 3px;
+}
+
+.edit-dd-item {
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 5px;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.edit-dd-item:hover,
+.edit-dd-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.edit-dd-item.style-title {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.edit-dd-item.style-h1 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.edit-dd-item.style-h2 {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.edit-dd-item.style-h3 {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.font-size-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.font-size-input {
+  width: 34px;
+  height: 24px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  outline: none;
+}
+
+.font-size-input:focus {
+  border-color: var(--accent);
+}
+
 .swatch-dot {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  border: 1.5px solid rgba(15, 23, 42, 0.2);
+  border: 1.5px solid rgba(148, 163, 184, 0.45);
   cursor: pointer;
   padding: 0;
   transition: transform 0.1s;
@@ -360,7 +529,7 @@ body,
   width: 20px;
   height: 20px;
   border-radius: 4px;
-  border: 1px solid rgba(15, 23, 42, 0.2);
+  border: 1px solid rgba(148, 163, 184, 0.45);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -374,64 +543,22 @@ body,
   transform: scale(1.14);
 }
 
-.start-page-box {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--text-muted);
-  font-weight: 500;
-  padding: 0 4px;
-}
-
-.start-page-input {
-  width: 54px;
-  height: 26px;
+.hl-none-btn {
+  grid-column: 1 / -1;
+  height: 24px;
   border: 1px solid var(--border-strong);
   border-radius: 5px;
-  text-align: center;
-  font-size: 12.5px;
-  font-weight: 600;
-  font-family: inherit;
-  background: var(--bg-elevated);
-  color: var(--text-main);
-}
-
-/* Inline Note Popover */
-.note-popover {
-  position: fixed;
-  top: 98px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(460px, 92vw);
-  background: var(--bg-chrome);
-  color: var(--text-main);
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  box-shadow: var(--shadow-md);
-  padding: 12px;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.note-popover textarea {
-  width: 100%;
-  min-height: 74px;
-  border: 1px solid var(--border-strong);
-  border-radius: 7px;
-  padding: 8px 10px;
-  font-family: 'Hind Siliguri', 'Inter', sans-serif;
-  font-size: 13.5px;
-  resize: vertical;
-  outline: none;
   background: var(--bg-chrome-alt);
   color: var(--text-main);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
 }
 
-.note-popover textarea:focus {
-  border-color: var(--accent);
+.hl-none-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 /* Workspace Body */
@@ -885,7 +1012,9 @@ body,
   font-weight: 500;
   box-shadow: var(--shadow-md);
   z-index: 80;
-  max-width: 380px;
+  max-width: min(380px, calc(100vw - 40px));
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .toast.error {

@@ -1,0 +1,199 @@
+/* A4 PDF-like Paginated Sheet Styling */
+
+.docx-page-slot {
+  position: relative;
+  flex-shrink: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: 794px 1122px;
+}
+
+.docx-page {
+  position: relative;
+  background: #ffffff;
+  box-shadow: var(--page-shadow);
+  border-radius: 2px;
+  overflow: hidden;
+  transform-origin: top left;
+  color: #1e293b;
+  font-family: 'Calibri', 'Inter', 'Kohinoor Bangla', 'Hind Siliguri', 'Noto Sans Bengali', sans-serif;
+}
+
+.docx-page-header {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.docx-page-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.docx-hf-p {
+  line-height: 1.25;
+  white-space: pre-wrap;
+}
+
+.docx-page-body {
+  position: relative;
+  box-sizing: border-box;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+.docx-p {
+  margin: 0;
+  padding: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  outline: none;
+  position: relative;
+}
+
+.docx-p[contenteditable='true']:focus {
+  outline: 1.5px dashed rgba(37, 99, 235, 0.55);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.docx-list-marker {
+  display: inline-block;
+  min-width: 18px;
+  margin-right: 4px;
+  user-select: none;
+}
+
+.docx-tab {
+  display: inline-block;
+  width: 24px;
+}
+
+.docx-img-wrap {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+  line-height: 0;
+}
+
+.docx-img-wrap img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+}
+
+.docx-link {
+  color: #2563eb;
+  text-decoration: underline;
+}
+
+.docx-cb {
+  display: inline-block;
+  cursor: pointer;
+  padding: 0 2px;
+  border-radius: 3px;
+  user-select: none;
+  transition: background 0.1s;
+}
+
+.docx-cb:hover {
+  background: rgba(37, 99, 235, 0.12);
+}
+
+.docx-hl {
+  border-radius: 2px;
+  padding: 0 1px;
+  color: inherit;
+}
+
+mark[data-search-hl='1'] {
+  background: #fb923c;
+  color: #0f172a;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+mark[data-search-hl='1'].current-match {
+  background: #f97316;
+  outline: 2px solid #9a3412;
+}
+
+/* Tables */
+.docx-tbl {
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin-top: 4px;
+  margin-bottom: 6px;
+  max-width: 100%;
+}
+
+.docx-tbl td {
+  vertical-align: top;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+.docx-tbl tr.is-header-clone {
+  user-select: none;
+}
+
+/* Print / Save as PDF support */
+@media print {
+  @page {
+    size: A4;
+    margin: 0;
+  }
+
+  html,
+  body,
+  #root,
+  .app-shell,
+  .workspace,
+  .viewport {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+  }
+
+  .topbar,
+  .editbar,
+  .sidebar,
+  .search-bar,
+  .note-popover,
+  .floating-hl-pill,
+  .toast,
+  .loading-banner {
+    display: none !important;
+  }
+
+  .docx-page-slot {
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    page-break-after: always;
+    break-after: page;
+    content-visibility: visible !important;
+  }
+
+  .docx-page-slot:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .docx-page {
+    transform: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    margin: 0 auto !important;
+    background: #ffffff !important;
+  }
+}

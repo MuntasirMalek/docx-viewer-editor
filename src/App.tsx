@@ -1,0 +1,1009 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import JSZip from 'jszip';
+import { EditBar, HIGHLIGHT_PALETTE } from './components/EditBar';
+import { PageCanvas } from './components/PageCanvas';
+import { SearchBar } from './components/SearchBar';
+import { Sidebar } from './components/Sidebar';
+import { TopBar } from './components/TopBar';
+import { WelcomeScreen } from './components/WelcomeScreen';
+import {
+  downloadBlob,
+  hasDirectoryPicker,
+  hasFileSystemPicker,
+  naturalSortFiles,
+  pickBookDirectory,
+  pickSingleOrMultipleDocx,
+  readChapterBuffer,
+  readStartPageQuick,
+  writeBlobToHandle,
+} from './ooxml/fileAccess';
+import { paginateDocument } from './ooxml/paginator';
+import { disposeDocxPackage, parseDocxArrayBuffer } from './ooxml/parser';
+import {
+  ParagraphSnapshot,
+  captureParagraphSnapshot,
+  exportDocxBlob,
+  insertStudyNoteAfter,
+  patchParagraphElement,
+  restoreParagraphSnapshot,
+  setStartPageNumber,
+  toggleCheckboxHtml,
+} from './ooxml/serializer';
+import { BookChapterSummary, DocxPackage, PaginatedPage } from './ooxml/types';
+
+interface UndoEntry {
+  before: ParagraphSnapshot;
+  after: ParagraphSnapshot;
+}
+
+interface FloatingPillState {
+  x: number;
+  y: number;
+  range: Range;
+  pId: string;
+}
+
+export function App() {
+  const [doc, setDoc] = useState<DocxPackage | null>(null);
+  const [pages, setPages] = useState<PaginatedPage[]>([]);
+  const [headingPageMap, setHeadingPageMap] = useState<Map<string, number>>(new Map());
+  const [chapters, setChapters] = useState<BookChapterSummary[]>([]);
+  const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
+
+  const [mode, setMode] = useState<'view' | 'edit'>('view');
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1060 : true,
+  );
+  const [warmPaper, setWarmPaper] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [currentPageNum, setCurrentPageNum] = useState(1);
+  const [isDirty, setIsDirty] = useState(false);
+  const [docVersion, setDocVersion] = useState(0);
+
+  const [loadingMsg, setLoadingMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
+  const [isSyncingBook, setIsSyncingBook] = useState(false);
+  const [syncProgressText, setSyncProgressText] = useState('');
+
+  // Editing state
+  const [activePId, setActivePId] = useState<string | null>(null);
+  const activeSnapshotRef = useRef<ParagraphSnapshot | null>(null);
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [redoStack, setRedoStack] = useState<UndoEntry[]>([]);
+  const [noteDialogOpen, setNoteDialogOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [floatingPill, setFloatingPill] = useState<FloatingPillState | null>(null);
+
+  // Search state
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchRanges, setSearchRanges] = useState<Range[]>([]);
+  const [searchIdx, setSearchIdx] = useState(0);
+
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const docRef = useRef<DocxPackage | null>(null);
+  docRef.current = doc;
+
+  const showToast = useCallback((msg: string, error = false) => {
+    setToast({ msg, error });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Fit width helper
+  const computeFitZoom = useCallback((pageWidthPx: number) => {
+    const vp = viewportRef.current;
+    if (!vp) return 1;
+    const avail = Math.max(320, vp.clientWidth - 48);
+    return Number(Math.min(1.35, Math.max(0.55, avail / pageWidthPx)).toFixed(2));
+  }, []);
+
+  const runPagination = useCallback(async (targetDoc: DocxPackage, overrideStart?: number) => {
+    const res = await paginateDocument(targetDoc, overrideStart);
+    setPages(res.pages);
+    setHeadingPageMap(res.headingPageMap);
+    return res;
+  }, []);
+
+  const loadSingleBuffer = useCallback(
+    async (
+      buffer: ArrayBuffer,
+      fileName: string,
+      fileHandle?: FileSystemFileHandle,
+      chapterList?: BookChapterSummary[],
+      selectedChapterId?: string,
+    ) => {
+      setLoadingMsg(`Opening ${fileName}...`);
+      try {
+        const parsed = await parseDocxArrayBuffer(buffer, fileName, fileHandle);
+        const res = await paginateDocument(parsed);
+
+        if (docRef.current) {
+          disposeDocxPackage(docRef.current);
+        }
+
+        setDoc(parsed);
+        setPages(res.pages);
+        setHeadingPageMap(res.headingPageMap);
+        setCurrentPageNum(res.pages[0]?.displayPageNum ?? parsed.section.startPage);
+        setIsDirty(false);
+        setUndoStack([]);
+        setRedoStack([]);
+        activeSnapshotRef.current = null;
+        setActivePId(null);
+        setFloatingPill(null);
+        setDocVersion((v) => v + 1);
+
+        if (chapterList && selectedChapterId) {
+          setChapters(
+            chapterList.map((c) =>
+              c.id === selectedChapterId
+                ? { ...c, startPage: parsed.section.startPage, pageCount: res.pages.length }
+                : c,
+            ),
+          );
+          setActiveChapterId(selectedChapterId);
+        } else {
+          const id = parsed.id;
+          setChapters([
+            {
+              id,
+              fileName,
+              fileHandle,
+              startPage: parsed.section.startPage,
+              pageCount: res.pages.length,
+              dirty: false,
+            },
+          ]);
+          setActiveChapterId(id);
+        }
+
+        requestAnimationFrame(() => {
+          if (viewportRef.current) {
+            viewportRef.current.scrollTop = 0;
+            const fit = computeFitZoom(parsed.section.pageWidthPx);
+            setZoom((prev) => (prev === 1 ? Math.min(1.15, fit) : prev));
+          }
+        });
+      } catch (err) {
+        console.error(err);
+        showToast(err instanceof Error ? err.message : 'Failed to open DOCX file', true);
+      } finally {
+        setLoadingMsg(null);
+      }
+    },
+    [computeFitZoom, showToast],
+  );
+
+  const ingestFileItems = useCallback(
+    async (rawItems: Array<{ fileName: string; fileHandle?: FileSystemFileHandle; file: File }>) => {
+      if (rawItems.length === 0) return;
+      const sorted = naturalSortFiles(rawItems);
+      setLoadingMsg(`Indexing ${sorted.length} chapter(s)...`);
+      try {
+        const summaries: BookChapterSummary[] = [];
+        let firstBuffer: ArrayBuffer | null = null;
+        for (let i = 0; i < sorted.length; i++) {
+          const item = sorted[i];
+          const buf = await item.file.arrayBuffer();
+          if (i === 0) firstBuffer = buf;
+          const startPage = await readStartPageQuick(buf);
+          summaries.push({
+            id: `ch-${i}-${item.fileName}`,
+            fileName: item.fileName,
+            fileHandle: item.fileHandle,
+            file: item.file,
+            startPage,
+            pageCount: null,
+            dirty: false,
+          });
+        }
+        if (firstBuffer) {
+          await loadSingleBuffer(
+            firstBuffer,
+            summaries[0].fileName,
+            summaries[0].fileHandle,
+            summaries,
+            summaries[0].id,
+          );
+          if (summaries.length > 1 && window.innerWidth >= 1060) setSidebarOpen(true);
+        }
+      } finally {
+        setLoadingMsg(null);
+      }
+    },
+    [loadSingleBuffer],
+  );
+
+  const handleOpenFile = useCallback(async () => {
+    if (hasFileSystemPicker()) {
+      try {
+        const picked = await pickSingleOrMultipleDocx();
+        await ingestFileItems(picked);
+      } catch (err) {
+        if ((err as DOMException)?.name !== 'AbortError') {
+          showToast('Could not open file', true);
+        }
+      }
+    } else {
+      fileInputRef.current?.click();
+    }
+  }, [ingestFileItems, showToast]);
+
+  const handleOpenFolder = useCallback(async () => {
+    try {
+      const folder = await pickBookDirectory();
+      if (!folder || folder.entries.length === 0) {
+        showToast('No .docx files found in that folder', true);
+        return;
+      }
+      await ingestFileItems(folder.entries);
+      showToast(`Loaded ${folder.entries.length} chapters from "${folder.folderName}"`);
+    } catch (err) {
+      if ((err as DOMException)?.name !== 'AbortError') {
+        showToast('Could not open folder', true);
+      }
+    }
+  }, [ingestFileItems, showToast]);
+
+  const handleSelectChapter = useCallback(
+    async (chapterId: string) => {
+      if (chapterId === activeChapterId) return;
+      if (isDirty) {
+        const ok = window.confirm('You have unsaved edits in the current chapter. Switch anyway?');
+        if (!ok) return;
+      }
+      const ch = chapters.find((c) => c.id === chapterId);
+      if (!ch) return;
+      try {
+        const buf = await readChapterBuffer(ch);
+        await loadSingleBuffer(buf, ch.fileName, ch.fileHandle, chapters, ch.id);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to load chapter', true);
+      }
+    },
+    [activeChapterId, chapters, isDirty, loadSingleBuffer, showToast],
+  );
+
+  // Sync continuous page numbers across every chapter in Book Folder
+  const handleSyncBookPages = useCallback(async () => {
+    if (chapters.length === 0 || isSyncingBook) return;
+    setIsSyncingBook(true);
+    setSyncProgressText('Starting...');
+
+    try {
+      let cursor = 1;
+      const updatedSummaries: BookChapterSummary[] = [];
+      let fallbackZip: JSZip | null = null;
+      let savedInPlaceCount = 0;
+
+      for (let i = 0; i < chapters.length; i++) {
+        const ch = chapters[i];
+        setSyncProgressText(`${i + 1}/${chapters.length}`);
+
+        const isCurrent = docRef.current && ch.id === activeChapterId;
+        let targetDoc: DocxPackage;
+        let shouldDispose = false;
+
+        if (isCurrent && docRef.current) {
+          targetDoc = docRef.current;
+        } else {
+          const buf = await readChapterBuffer(ch);
+          targetDoc = await parseDocxArrayBuffer(buf, ch.fileName, ch.fileHandle);
+          shouldDispose = true;
+        }
+
+        const res = await paginateDocument(targetDoc, cursor);
+        const pageCount = res.pages.length;
+        setStartPageNumber(targetDoc, cursor);
+        const blob = await exportDocxBlob(targetDoc);
+
+        if (ch.fileHandle) {
+          try {
+            await writeBlobToHandle(ch.fileHandle, blob);
+            savedInPlaceCount++;
+          } catch {
+            if (!fallbackZip) fallbackZip = new JSZip();
+            fallbackZip.file(ch.fileName, blob);
+          }
+        } else {
+          if (!fallbackZip) fallbackZip = new JSZip();
+          fallbackZip.file(ch.fileName, blob);
+        }
+
+        updatedSummaries.push({
+          ...ch,
+          startPage: cursor,
+          pageCount,
+          dirty: false,
+        });
+
+        if (isCurrent) {
+          setPages(res.pages);
+          setHeadingPageMap(res.headingPageMap);
+          setCurrentPageNum(res.pages[0]?.displayPageNum ?? cursor);
+          setDocVersion((v) => v + 1);
+          setIsDirty(false);
+        } else if (shouldDispose) {
+          disposeDocxPackage(targetDoc);
+        }
+
+        cursor += pageCount;
+      }
+
+      setChapters(updatedSummaries);
+
+      if (fallbackZip) {
+        const zipBlob = await fallbackZip.generateAsync({ type: 'blob' });
+        downloadBlob(zipBlob, 'Book_Continuous_Page_Numbers.zip');
+        showToast(`Synced ${updatedSummaries.length} chapters (1–${cursor - 1}). Downloaded ZIP!`);
+      } else {
+        showToast(`Synced & saved ${savedInPlaceCount} chapters continuously (Pages 1–${cursor - 1})!`);
+      }
+    } catch (err) {
+      console.error(err);
+      showToast(err instanceof Error ? err.message : 'Failed to sync book page numbers', true);
+    } finally {
+      setIsSyncingBook(false);
+      setSyncProgressText('');
+    }
+  }, [activeChapterId, chapters, isSyncingBook, showToast]);
+
+  const handleSave = useCallback(async () => {
+    if (!doc) return;
+    setLoadingMsg('Saving .docx...');
+    try {
+      const blob = await exportDocxBlob(doc);
+      if (doc.fileHandle) {
+        try {
+          await writeBlobToHandle(doc.fileHandle, blob);
+          setIsDirty(false);
+          showToast(`Saved "${doc.fileName}" in place`);
+          return;
+        } catch {
+          // Fallback to download if write permission wasn't granted
+        }
+      }
+      downloadBlob(blob, doc.fileName);
+      setIsDirty(false);
+      showToast(`Exported "${doc.fileName}"`);
+    } catch (err) {
+      console.error(err);
+      showToast(err instanceof Error ? err.message : 'Failed to save DOCX', true);
+    } finally {
+      setLoadingMsg(null);
+    }
+  }, [doc, showToast]);
+
+  const handleJumpToPage = useCallback(
+    (displayPage: number) => {
+      if (!viewportRef.current || pages.length === 0) return;
+      const minP = pages[0].displayPageNum;
+      const maxP = pages[pages.length - 1].displayPageNum;
+      const clamped = Math.max(minP, Math.min(maxP, displayPage));
+      const el = viewportRef.current.querySelector(`.docx-page-slot[data-page-num="${clamped}"]`) as HTMLElement | null;
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        setCurrentPageNum(clamped);
+      }
+    },
+    [pages],
+  );
+
+  const handleJumpToHeading = useCallback(
+    (pId: string, pageNum?: number) => {
+      if (!viewportRef.current) return;
+      const targetEl = viewportRef.current.querySelector(`[data-pid="${pId}"]`) as HTMLElement | null;
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (pageNum !== undefined) setCurrentPageNum(pageNum);
+      } else if (pageNum !== undefined) {
+        handleJumpToPage(pageNum);
+      }
+    },
+    [handleJumpToPage],
+  );
+
+  // Editing + Undo/Redo handlers
+  const handleFocusParagraph = useCallback((pId: string) => {
+    setActivePId(pId);
+  }, []);
+
+  const handleBeginParagraphSnapshot = useCallback((pId: string) => {
+    if (!docRef.current) return;
+    if (activeSnapshotRef.current?.pId !== pId) {
+      activeSnapshotRef.current = captureParagraphSnapshot(docRef.current, pId);
+    }
+  }, []);
+
+  const commitUndoPair = useCallback((before: ParagraphSnapshot | null, pId: string) => {
+    if (!docRef.current || !before) return;
+    const after = captureParagraphSnapshot(docRef.current, pId);
+    if (!after || after.html === before.html) return;
+    setUndoStack((prev) => [...prev.slice(-49), { before, after }]);
+    setRedoStack([]);
+    activeSnapshotRef.current = after;
+  }, []);
+
+  const handleInputParagraph = useCallback(
+    (pId: string, el: HTMLElement) => {
+      if (!docRef.current) return;
+      const before = activeSnapshotRef.current?.pId === pId ? activeSnapshotRef.current : captureParagraphSnapshot(docRef.current, pId);
+      patchParagraphElement(docRef.current, pId, el);
+      setIsDirty(true);
+      commitUndoPair(before, pId);
+    },
+    [commitUndoPair],
+  );
+
+  const handleToggleCheckbox = useCallback(
+    (pId: string, cbIdx: number) => {
+      if (!docRef.current) return;
+      const model = docRef.current.paragraphModels.get(pId);
+      if (!model) return;
+      const before = captureParagraphSnapshot(docRef.current, pId);
+      const next = toggleCheckboxHtml(model.html, cbIdx);
+      const tmp = document.createElement('div');
+      tmp.innerHTML = next.html;
+      patchParagraphElement(docRef.current, pId, tmp);
+      commitUndoPair(before, pId);
+      setIsDirty(true);
+      setDocVersion((v) => v + 1);
+    },
+    [commitUndoPair],
+  );
+
+  const handleUndo = useCallback(() => {
+    if (!docRef.current || undoStack.length === 0) return;
+    const entry = undoStack[undoStack.length - 1];
+    restoreParagraphSnapshot(docRef.current, entry.before);
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev, entry]);
+    activeSnapshotRef.current = entry.before;
+    setIsDirty(true);
+    setDocVersion((v) => v + 1);
+  }, [undoStack]);
+
+  const handleRedo = useCallback(() => {
+    if (!docRef.current || redoStack.length === 0) return;
+    const entry = redoStack[redoStack.length - 1];
+    restoreParagraphSnapshot(docRef.current, entry.after);
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev, entry]);
+    activeSnapshotRef.current = entry.after;
+    setIsDirty(true);
+    setDocVersion((v) => v + 1);
+  }, [redoStack]);
+
+  const findEnclosingParagraph = (node: Node | null): HTMLElement | null => {
+    let cur: Node | null = node;
+    while (cur) {
+      if (cur.nodeType === Node.ELEMENT_NODE && (cur as HTMLElement).hasAttribute('data-pid')) {
+        return cur as HTMLElement;
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  };
+
+  const handleExecFormat = useCallback(
+    (cmd: 'bold' | 'italic' | 'underline' | 'strikeThrough') => {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return;
+      const pEl = findEnclosingParagraph(sel.anchorNode);
+      if (!pEl || !docRef.current) return;
+      const pId = pEl.getAttribute('data-pid')!;
+      const before = captureParagraphSnapshot(docRef.current, pId);
+      document.execCommand('styleWithCSS', false, 'true');
+      document.execCommand(cmd, false);
+      patchParagraphElement(docRef.current, pId, pEl);
+      commitUndoPair(before, pId);
+      setIsDirty(true);
+    },
+    [commitUndoPair],
+  );
+
+  const handleTextColor = useCallback(
+    (hex: string) => {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return;
+      const pEl = findEnclosingParagraph(sel.anchorNode);
+      if (!pEl || !docRef.current) return;
+      const pId = pEl.getAttribute('data-pid')!;
+      const before = captureParagraphSnapshot(docRef.current, pId);
+      document.execCommand('styleWithCSS', false, 'true');
+      document.execCommand('foreColor', false, hex);
+      patchParagraphElement(docRef.current, pId, pEl);
+      commitUndoPair(before, pId);
+      setIsDirty(true);
+    },
+    [commitUndoPair],
+  );
+
+  const wrapRangeWithHighlight = useCallback(
+    (range: Range, pEl: HTMLElement, hlName: string, hex: string, syncDomVersion: boolean) => {
+      if (!docRef.current || range.collapsed) return;
+      const pId = pEl.getAttribute('data-pid');
+      if (!pId) return;
+      const before = captureParagraphSnapshot(docRef.current, pId);
+
+      if (hlName === 'none') {
+        // Unwrap any highlight marks overlapping the selection inside pEl
+        const marks = Array.from(pEl.querySelectorAll('mark.docx-hl'));
+        for (const m of marks) {
+          if (range.intersectsNode(m)) {
+            const parent = m.parentNode;
+            if (!parent) continue;
+            while (m.firstChild) parent.insertBefore(m.firstChild, m);
+            parent.removeChild(m);
+          }
+        }
+      } else {
+        const mark = document.createElement('mark');
+        mark.className = 'docx-hl';
+        mark.setAttribute('data-hl', hlName);
+        mark.style.backgroundColor = hex;
+        try {
+          const frag = range.extractContents();
+          // Flatten nested mark.docx-hl inside extracted fragment
+          frag.querySelectorAll('mark.docx-hl').forEach((inner) => {
+            const par = inner.parentNode;
+            if (!par) return;
+            while (inner.firstChild) par.insertBefore(inner.firstChild, inner);
+            par.removeChild(inner);
+          });
+          mark.appendChild(frag);
+          range.insertNode(mark);
+        } catch {
+          return;
+        }
+      }
+
+      window.getSelection()?.removeAllRanges();
+      patchParagraphElement(docRef.current, pId, pEl);
+      commitUndoPair(before, pId);
+      setIsDirty(true);
+      if (syncDomVersion) {
+        setDocVersion((v) => v + 1);
+      }
+    },
+    [commitUndoPair],
+  );
+
+  const handleHighlight = useCallback(
+    (hlName: string, hex: string) => {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+        showToast('Select some text first to highlight', false);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const startP = findEnclosingParagraph(range.startContainer);
+      const endP = findEnclosingParagraph(range.endContainer);
+      if (!startP || startP !== endP) {
+        showToast('Highlight text within a single paragraph', false);
+        return;
+      }
+      wrapRangeWithHighlight(range, startP, hlName, hex, false);
+    },
+    [showToast, wrapRangeWithHighlight],
+  );
+
+  const handleSelectionMouseUp = useCallback(() => {
+    if (mode !== 'view') {
+      setFloatingPill(null);
+      return;
+    }
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      setFloatingPill(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const startP = findEnclosingParagraph(range.startContainer);
+    const endP = findEnclosingParagraph(range.endContainer);
+    if (!startP || startP !== endP || range.toString().trim().length === 0) {
+      setFloatingPill(null);
+      return;
+    }
+    const pId = startP.getAttribute('data-pid');
+    if (!pId) return;
+    const rect = range.getBoundingClientRect();
+    setFloatingPill({
+      x: Math.max(110, Math.min(window.innerWidth - 110, rect.left + rect.width / 2)),
+      y: Math.max(66, rect.top - 8),
+      range: range.cloneRange(),
+      pId,
+    });
+  }, [mode]);
+
+  const handleInsertNote = useCallback(async () => {
+    if (!docRef.current) return;
+    const text = noteDraft.trim();
+    if (!text) return;
+
+    let anchor = activePId;
+    if (!anchor) {
+      const curPageObj = pages.find((p) => p.displayPageNum === currentPageNum) || pages[0];
+      const firstPara = curPageObj?.slices.find((s) => s.kind === 'paragraph');
+      if (firstPara && firstPara.kind === 'paragraph') {
+        anchor = firstPara.block.pId;
+      } else {
+        const anyPara = docRef.current.bodyBlocks.find((b) => b.kind === 'paragraph');
+        if (anyPara && anyPara.kind === 'paragraph') anchor = anyPara.pId;
+      }
+    }
+    if (!anchor) return;
+
+    insertStudyNoteAfter(docRef.current, anchor, text);
+    setNoteDraft('');
+    setNoteDialogOpen(false);
+    setIsDirty(true);
+    await runPagination(docRef.current);
+    setDocVersion((v) => v + 1);
+    showToast('Study note added');
+  }, [activePId, currentPageNum, noteDraft, pages, runPagination, showToast]);
+
+  const handleApplyStartPage = useCallback(
+    async (newStart: number) => {
+      if (!docRef.current) return;
+      setStartPageNumber(docRef.current, newStart);
+      const res = await runPagination(docRef.current, newStart);
+      setCurrentPageNum(res.pages[0]?.displayPageNum ?? newStart);
+      setIsDirty(true);
+      setDocVersion((v) => v + 1);
+      setChapters((prev) =>
+        prev.map((c) =>
+          c.id === activeChapterId ? { ...c, startPage: newStart, pageCount: res.pages.length, dirty: true } : c,
+        ),
+      );
+      showToast(`Chapter start page updated to ${newStart}`);
+    },
+    [activeChapterId, runPagination, showToast],
+  );
+
+  const handleReflow = useCallback(async () => {
+    if (!docRef.current) return;
+    const res = await runPagination(docRef.current);
+    setDocVersion((v) => v + 1);
+    setChapters((prev) =>
+      prev.map((c) => (c.id === activeChapterId ? { ...c, pageCount: res.pages.length } : c)),
+    );
+    showToast(`Paginated cleanly (${res.pages.length} pages)`);
+  }, [activeChapterId, runPagination, showToast]);
+
+  // Search implementation using CSS Custom Highlight API (non-destructive)
+  useEffect(() => {
+    const clearCssHighlights = () => {
+      const cssAny = (window as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS;
+      if (cssAny?.highlights) {
+        cssAny.highlights.delete('search-results');
+        cssAny.highlights.delete('search-active');
+      }
+    };
+
+    if (!searchOpen || !searchQuery.trim() || !viewportRef.current) {
+      clearCssHighlights();
+      setSearchRanges([]);
+      setSearchIdx(0);
+      return;
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    const walker = document.createTreeWalker(viewportRef.current, NodeFilter.SHOW_TEXT);
+    const matches: Range[] = [];
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const parentEl = node.parentElement;
+      if (!parentEl || parentEl.closest('.docx-page-header, .docx-page-footer')) continue;
+      const val = (node.nodeValue || '').toLowerCase();
+      let pos = 0;
+      while ((pos = val.indexOf(q, pos)) !== -1) {
+        const r = document.createRange();
+        r.setStart(node, pos);
+        r.setEnd(node, pos + q.length);
+        matches.push(r);
+        pos += q.length;
+        if (matches.length >= 400) break;
+      }
+      if (matches.length >= 400) break;
+    }
+
+    setSearchRanges(matches);
+    setSearchIdx(0);
+
+    const cssAny = (window as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS;
+    const HighlightCtor = (window as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
+    if (cssAny?.highlights && HighlightCtor) {
+      clearCssHighlights();
+      if (matches.length > 0) {
+        cssAny.highlights.set('search-results', new HighlightCtor(...matches));
+        cssAny.highlights.set('search-active', new HighlightCtor(matches[0]));
+      }
+    }
+    if (matches[0]) {
+      const pEl = findEnclosingParagraph(matches[0].startContainer) || matches[0].startContainer.parentElement;
+      pEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [searchOpen, searchQuery, pages, docVersion]);
+
+  const jumpSearchMatch = useCallback(
+    (nextIdx: number) => {
+      if (searchRanges.length === 0) return;
+      const wrapped = (nextIdx + searchRanges.length) % searchRanges.length;
+      setSearchIdx(wrapped);
+      const r = searchRanges[wrapped];
+      const cssAny = (window as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS;
+      const HighlightCtor = (window as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
+      if (cssAny?.highlights && HighlightCtor) {
+        cssAny.highlights.set('search-active', new HighlightCtor(r));
+      }
+      const pEl = findEnclosingParagraph(r.startContainer) || r.startContainer.parentElement;
+      pEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    },
+    [searchRanges],
+  );
+
+  // Global keyboard shortcuts (Ctrl/Cmd+S, Ctrl/Cmd+F, Ctrl/Cmd+Z)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (docRef.current) handleSave();
+      } else if (mod && e.key.toLowerCase() === 'f') {
+        if (docRef.current) {
+          e.preventDefault();
+          setSearchOpen(true);
+        }
+      } else if (mod && e.key.toLowerCase() === 'z' && mode === 'edit') {
+        if (e.shiftKey) {
+          e.preventDefault();
+          handleRedo();
+        } else {
+          e.preventDefault();
+          handleUndo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleRedo, handleSave, handleUndo, mode]);
+
+  // Warn before closing tab with unsaved changes
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isDirty) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
+
+  // Cleanup ObjectURLs on unmount
+  useEffect(() => {
+    return () => {
+      if (docRef.current) disposeDocxPackage(docRef.current);
+    };
+  }, []);
+
+  const canSaveInPlace = useMemo(() => Boolean(doc?.fileHandle), [doc]);
+
+  return (
+    <div
+      className="app-shell"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        if (!doc) return;
+        e.preventDefault();
+        const files = Array.from(e.dataTransfer.files).filter(
+          (f) => f.name.toLowerCase().endsWith('.docx') && !f.name.startsWith('~$'),
+        );
+        if (files.length > 0) {
+          ingestFileItems(files.map((f) => ({ fileName: f.name, file: f })));
+        }
+      }}
+    >
+      <style>{`
+        ::highlight(search-results) { background-color: #fde047; color: #0f172a; }
+        ::highlight(search-active) { background-color: #fb923c; color: #0f172a; }
+      `}</style>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".docx"
+        multiple
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const files = Array.from(e.target.files || []).filter(
+            (f) => f.name.toLowerCase().endsWith('.docx') && !f.name.startsWith('~$'),
+          );
+          if (files.length > 0) {
+            ingestFileItems(files.map((f) => ({ fileName: f.name, file: f })));
+          }
+          e.target.value = '';
+        }}
+      />
+
+      <TopBar
+        hasDoc={Boolean(doc)}
+        fileName={doc?.fileName || ''}
+        isDirty={isDirty}
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((s) => !s)}
+        onOpenFile={handleOpenFile}
+        onOpenFolder={handleOpenFolder}
+        canOpenFolder={hasDirectoryPicker()}
+        currentPageNum={currentPageNum}
+        startPageNum={doc?.section.startPage ?? 1}
+        totalPagesInDoc={pages.length}
+        onJumpToPage={handleJumpToPage}
+        zoom={zoom}
+        onZoomChange={setZoom}
+        onFitWidth={() => doc && setZoom(computeFitZoom(doc.section.pageWidthPx))}
+        mode={mode}
+        onModeChange={(m) => {
+          setMode(m);
+          setFloatingPill(null);
+        }}
+        warmPaper={warmPaper}
+        onToggleWarmPaper={() => setWarmPaper((w) => !w)}
+        onToggleSearch={() => setSearchOpen((o) => !o)}
+        onPrint={() => window.print()}
+        onSave={handleSave}
+        canSaveInPlace={canSaveInPlace}
+      />
+
+      {doc && mode === 'edit' && (
+        <EditBar
+          canUndo={undoStack.length > 0}
+          canRedo={redoStack.length > 0}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onExecFormat={handleExecFormat}
+          onTextColor={handleTextColor}
+          onHighlight={handleHighlight}
+          onOpenNoteDialog={() => setNoteDialogOpen((o) => !o)}
+          startPage={doc.section.startPage}
+          onApplyStartPage={handleApplyStartPage}
+          onReflow={handleReflow}
+        />
+      )}
+
+      {noteDialogOpen && (
+        <div className="note-popover">
+          <strong style={{ fontSize: '13px' }}>Add Study Note Below Current Paragraph</strong>
+          <textarea
+            placeholder="Write a quick Bangla/English study note or mnemonic..."
+            value={noteDraft}
+            onChange={(e) => setNoteDraft(e.target.value)}
+            autoFocus
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+            <button className="icon-btn outline" onClick={() => setNoteDialogOpen(false)}>
+              Cancel
+            </button>
+            <button className="icon-btn primary" onClick={handleInsertNote}>
+              Insert Note
+            </button>
+          </div>
+        </div>
+      )}
+
+      {searchOpen && doc && (
+        <SearchBar
+          query={searchQuery}
+          onQueryChange={setSearchQuery}
+          matchCount={searchRanges.length}
+          activeIdx={searchIdx}
+          onNext={() => jumpSearchMatch(searchIdx + 1)}
+          onPrev={() => jumpSearchMatch(searchIdx - 1)}
+          onClose={() => setSearchOpen(false)}
+        />
+      )}
+
+      {!doc ? (
+        <WelcomeScreen
+          onOpenFile={handleOpenFile}
+          onOpenFolder={handleOpenFolder}
+          canOpenFolder={hasDirectoryPicker()}
+          onDropFiles={(files) => ingestFileItems(files.map((f) => ({ fileName: f.name, file: f })))}
+        />
+      ) : (
+        <div className="workspace">
+          {sidebarOpen && (
+            <Sidebar
+              headings={doc.headings}
+              headingPageMap={headingPageMap}
+              currentPageNum={currentPageNum}
+              onJumpToHeading={handleJumpToHeading}
+              chapters={chapters}
+              activeChapterId={activeChapterId}
+              onSelectChapter={handleSelectChapter}
+              onSyncBookPages={handleSyncBookPages}
+              isSyncingBook={isSyncingBook}
+              syncProgressText={syncProgressText}
+            />
+          )}
+
+          <main
+            ref={viewportRef}
+            className={`viewport ${warmPaper ? 'warm-paper' : ''}`}
+            onScroll={() => floatingPill && setFloatingPill(null)}
+          >
+            <PageCanvas
+              doc={doc}
+              pages={pages}
+              zoom={zoom}
+              editable={mode === 'edit'}
+              docVersion={docVersion}
+              viewportRef={viewportRef}
+              onVisiblePageChange={setCurrentPageNum}
+              onFocusParagraph={handleFocusParagraph}
+              onBeginParagraphSnapshot={handleBeginParagraphSnapshot}
+              onInputParagraph={handleInputParagraph}
+              onToggleCheckbox={handleToggleCheckbox}
+              onSelectionMouseUp={handleSelectionMouseUp}
+            />
+          </main>
+        </div>
+      )}
+
+      {floatingPill && mode === 'view' && (
+        <div
+          className="floating-hl-pill"
+          style={{ left: `${floatingPill.x}px`, top: `${floatingPill.y}px` }}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          {HIGHLIGHT_PALETTE.slice(0, 4).map((h) => (
+            <button
+              key={h.id}
+              title={`Highlight ${h.label}`}
+              onClick={() => {
+                const pEl = viewportRef.current?.querySelector(`[data-pid="${floatingPill.pId}"]`) as HTMLElement | null;
+                if (pEl) {
+                  wrapRangeWithHighlight(floatingPill.range, pEl, h.id, h.hex, true);
+                }
+                setFloatingPill(null);
+              }}
+            >
+              <span
+                style={{
+                  width: 15,
+                  height: 15,
+                  borderRadius: '50%',
+                  background: h.hex,
+                  border: '1px solid rgba(255,255,255,0.4)',
+                  display: 'inline-block',
+                }}
+              />
+            </button>
+          ))}
+          <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.2)' }} />
+          <button
+            onClick={() => {
+              navigator.clipboard?.writeText(floatingPill.range.toString());
+              setFloatingPill(null);
+              showToast('Copied');
+            }}
+          >
+            Copy
+          </button>
+        </div>
+      )}
+
+      {loadingMsg && <div className="loading-banner">{loadingMsg}</div>}
+      {toast && <div className={`toast ${toast.error ? 'error' : ''}`}>{toast.msg}</div>}
+    </div>
+  );
+}
+
+export default App;

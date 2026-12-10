@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   FolderOpen,
+  Home,
   Moon,
   PanelLeft,
   Pencil,
@@ -52,6 +53,7 @@ interface TopBarProps {
   onSave: () => void;
   canSaveInPlace: boolean;
   onHideTopbar: () => void;
+  onCloseDoc: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -87,6 +89,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSave,
   canSaveInPlace,
   onHideTopbar,
+  onCloseDoc,
 }) => {
   const [pageDraft, setPageDraft] = useState(String(currentPageNum));
 
@@ -106,16 +109,26 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   return (
-    <header className="topbar">
+    <header className={`topbar${hasDoc ? '' : ' is-welcome'}`}>
       <div className="topbar-group topbar-left">
         {hasDoc && (
-          <button
-            className={`icon-btn ${sidebarOpen ? 'active' : ''}`}
-            onClick={onToggleSidebar}
-            title="Toggle Outline & Chapters Sidebar"
-          >
-            <PanelLeft size={17} />
-          </button>
+          <>
+            <button
+              className="icon-btn"
+              onClick={onCloseDoc}
+              title="Close Document & Return Home"
+              aria-label="Back to Home"
+            >
+              <Home size={16} />
+            </button>
+            <button
+              className={`icon-btn ${sidebarOpen ? 'active' : ''}`}
+              onClick={onToggleSidebar}
+              title="Toggle Outline & Chapters Sidebar"
+            >
+              <PanelLeft size={17} />
+            </button>
+          </>
         )}
 
         {canOpenFolder && (
@@ -170,21 +183,21 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               className="edit-btn"
               onClick={() => onZoomChange(Math.max(0.35, Number((zoom - 0.1).toFixed(2))))}
-              title="Zoom Out"
+              title="Zoom Out (⌘-)"
             >
               <ZoomOut size={15} />
             </button>
             <button
               className="zoom-lbl"
               onClick={onFitScreen}
-              title={zoomMode === 'fit' ? 'Fit to Screen (active)' : 'Click to Fit to Screen'}
+              title={zoomMode === 'fit' ? 'Fit to Screen (active, ⌘0)' : 'Click to Fit to Screen (⌘0)'}
             >
               {Math.round(zoom * 100)}%
             </button>
             <button
               className="edit-btn"
-              onClick={() => onZoomChange(Math.min(2.2, Number((zoom + 0.1).toFixed(2))))}
-              title="Zoom In"
+              onClick={() => onZoomChange(Math.min(2.5, Number((zoom + 0.1).toFixed(2))))}
+              title="Zoom In (⌘+)"
             >
               <ZoomIn size={15} />
             </button>

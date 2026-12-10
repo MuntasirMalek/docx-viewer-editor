@@ -36,6 +36,14 @@ import {
   toggleCheckboxHtml,
   toggleParagraphList,
 } from './ooxml/serializer';
+import {
+  PersistedChapter,
+  clearPersistedSession,
+  loadPersistedChapters,
+  loadSessionMeta,
+  savePersistedChapters,
+  saveSessionMeta,
+} from './ooxml/sessionStore';
 import { BookChapterSummary, DocxPackage, PaginatedPage } from './ooxml/types';
 
 interface UndoEntry {
@@ -93,6 +101,14 @@ export function App() {
 
   const pendingChapterLandRef = useRef<'first' | 'last'>('first');
   const shownHideHintRef = useRef(false);
+  const chapterBuffersRef = useRef<Map<string, ArrayBuffer>>(new Map());
+  const chaptersRef = useRef<BookChapterSummary[]>([]);
+  chaptersRef.current = chapters;
+  const activeChapterIdRef = useRef<string | null>(null);
+  activeChapterIdRef.current = activeChapterId;
+  const hydratedRef = useRef(false);
+  const launchHandledRef = useRef(false);
+  const persistTimerRef = useRef<number | null>(null);
 
   const [loadingMsg, setLoadingMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
@@ -199,6 +215,52 @@ export function App() {
     return res;
   }, []);
 
+  const persistChapterList = useCallback(
+    async (list: BookChapterSummary[], overrideChapterId?: string, overrideDirty?: boolean) => {
+      const records: PersistedChapter[] = [];
+      for (const ch of list) {
+        const buf = chapterBuffersRef.current.get(ch.id);
+        if (!buf) continue;
+        records.push({
+          id: ch.id,
+          fileName: ch.fileName,
+          buffer: buf,
+          fileHandle: ch.fileHandle,
+          startPage: ch.startPage,
+          pageCount: ch.pageCount,
+          dirty: ch.id === overrideChapterId && overrideDirty !== undefined ? overrideDirty : ch.dirty,
+        });
+      }
+      if (records.length > 0) {
+        await savePersistedChapters(records);
+      }
+    },
+    [],
+  );
+
+  const schedulePersistEdits = useCallback(() => {
+    if (!hydratedRef.current || !docRef.current) return;
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+    }
+    persistTimerRef.current = window.setTimeout(async () => {
+      persistTimerRef.current = null;
+      const curDoc = docRef.current;
+      const chId = activeChapterIdRef.current;
+      if (!curDoc || !chId) return;
+      try {
+        const blob = await exportDocxBlob(curDoc);
+        const buf = await blob.arrayBuffer();
+        chapterBuffersRef.current.set(chId, buf);
+        const updatedList = chaptersRef.current.map((c) => (c.id === chId ? { ...c, dirty: true } : c));
+        chaptersRef.current = updatedList;
+        await persistChapterList(updatedList, chId, true);
+      } catch {
+        // Ignore background snapshot errors
+      }
+    }, 350);
+  }, [persistChapterList]);
+
   const loadSingleBuffer = useCallback(
     async (
       buffer: ArrayBuffer,
@@ -206,6 +268,7 @@ export function App() {
       fileHandle?: FileSystemFileHandle,
       chapterList?: BookChapterSummary[],
       selectedChapterId?: string,
+      opts?: { targetPageNum?: number; initialDirty?: boolean; skipPersist?: boolean },
     ) => {
       setLoadingMsg(`Opening ${fileName}...`);
       try {
@@ -216,17 +279,21 @@ export function App() {
           disposeDocxPackage(docRef.current);
         }
 
+        const firstPg = res.pages[0]?.displayPageNum ?? parsed.section.startPage;
+        const lastPg = res.pages[res.pages.length - 1]?.displayPageNum ?? firstPg;
         const landTarget =
-          pendingChapterLandRef.current === 'last' && res.pages.length > 0
-            ? res.pages[res.pages.length - 1].displayPageNum
-            : (res.pages[0]?.displayPageNum ?? parsed.section.startPage);
+          opts?.targetPageNum !== undefined
+            ? Math.max(firstPg, Math.min(lastPg, opts.targetPageNum))
+            : pendingChapterLandRef.current === 'last' && res.pages.length > 0
+              ? lastPg
+              : firstPg;
         pendingChapterLandRef.current = 'first';
 
         setDoc(parsed);
         setPages(res.pages);
         setHeadingPageMap(res.headingPageMap);
         setCurrentPageNum(landTarget);
-        setIsDirty(false);
+        setIsDirty(Boolean(opts?.initialDirty));
         setUndoStack([]);
         setRedoStack([]);
         activeSnapshotRef.current = null;
@@ -234,28 +301,41 @@ export function App() {
         setFloatingPill(null);
         setDocVersion((v) => v + 1);
 
+        let nextChapters: BookChapterSummary[];
+        let resolvedId: string;
         if (chapterList && selectedChapterId) {
-          setChapters(
-            chapterList.map((c) =>
-              c.id === selectedChapterId
-                ? { ...c, startPage: parsed.section.startPage, pageCount: res.pages.length }
-                : c,
-            ),
+          resolvedId = selectedChapterId;
+          nextChapters = chapterList.map((c) =>
+            c.id === selectedChapterId
+              ? {
+                  ...c,
+                  startPage: parsed.section.startPage,
+                  pageCount: res.pages.length,
+                  dirty: Boolean(opts?.initialDirty),
+                }
+              : c,
           );
-          setActiveChapterId(selectedChapterId);
         } else {
-          const id = parsed.id;
-          setChapters([
+          resolvedId = parsed.id;
+          nextChapters = [
             {
-              id,
+              id: resolvedId,
               fileName,
               fileHandle,
               startPage: parsed.section.startPage,
               pageCount: res.pages.length,
-              dirty: false,
+              dirty: Boolean(opts?.initialDirty),
             },
-          ]);
-          setActiveChapterId(id);
+          ];
+        }
+        chapterBuffersRef.current.set(resolvedId, buffer);
+        chaptersRef.current = nextChapters;
+        activeChapterIdRef.current = resolvedId;
+        setChapters(nextChapters);
+        setActiveChapterId(resolvedId);
+
+        if (!opts?.skipPersist) {
+          void persistChapterList(nextChapters);
         }
 
         requestAnimationFrame(() => {
@@ -270,7 +350,7 @@ export function App() {
         setLoadingMsg(null);
       }
     },
-    [showToast],
+    [persistChapterList, showToast],
   );
 
   const ingestFileItems = useCallback(
@@ -279,6 +359,7 @@ export function App() {
       const sorted = naturalSortFiles(rawItems);
       setLoadingMsg(`Indexing ${sorted.length} chapter(s)...`);
       try {
+        chapterBuffersRef.current.clear();
         const summaries: BookChapterSummary[] = [];
         let firstBuffer: ArrayBuffer | null = null;
         for (let i = 0; i < sorted.length; i++) {
@@ -286,8 +367,10 @@ export function App() {
           const buf = await item.file.arrayBuffer();
           if (i === 0) firstBuffer = buf;
           const startPage = await readStartPageQuick(buf);
+          const id = `ch-${i}-${item.fileName}`;
+          chapterBuffersRef.current.set(id, buf);
           summaries.push({
-            id: `ch-${i}-${item.fileName}`,
+            id,
             fileName: item.fileName,
             fileHandle: item.fileHandle,
             file: item.file,
@@ -335,10 +418,86 @@ export function App() {
         }
       }
       if (items.length > 0) {
+        launchHandledRef.current = true;
         await ingestItemsRef.current(items);
       }
     });
   }, []);
+
+  // Restore last opened document & reading state across page refreshes
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [savedChapters, meta] = await Promise.all([
+          loadPersistedChapters(),
+          Promise.resolve(loadSessionMeta()),
+        ]);
+        if (cancelled || launchHandledRef.current || docRef.current) return;
+        if (!savedChapters || savedChapters.length === 0) return;
+
+        if (meta) {
+          setLayoutMode(meta.layoutMode);
+          setMode(meta.mode);
+          setZoomMode(meta.zoomMode);
+          if (meta.zoomMode === 'manual') {
+            setZoom(meta.zoom);
+          }
+          setTopbarHidden(meta.topbarHidden);
+        }
+
+        chapterBuffersRef.current.clear();
+        const summaries: BookChapterSummary[] = savedChapters.map((ch) => {
+          chapterBuffersRef.current.set(ch.id, ch.buffer);
+          return {
+            id: ch.id,
+            fileName: ch.fileName,
+            fileHandle: ch.fileHandle,
+            file: new File([ch.buffer], ch.fileName, {
+              type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            }),
+            startPage: ch.startPage,
+            pageCount: ch.pageCount,
+            dirty: ch.dirty,
+          };
+        });
+        const targetCh = summaries.find((c) => c.id === meta?.activeChapterId) || summaries[0];
+        const targetBuf = chapterBuffersRef.current.get(targetCh.id);
+        if (targetBuf && !cancelled) {
+          await loadSingleBuffer(targetBuf, targetCh.fileName, targetCh.fileHandle, summaries, targetCh.id, {
+            targetPageNum: meta?.currentPageNum,
+            initialDirty: targetCh.dirty,
+            skipPersist: true,
+          });
+        }
+      } finally {
+        hydratedRef.current = true;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadSingleBuffer]);
+
+  // Keep UI session metadata synced for instant reload restoration
+  useEffect(() => {
+    if (!hydratedRef.current || !doc || !activeChapterId) return;
+    saveSessionMeta({
+      activeChapterId,
+      currentPageNum,
+      layoutMode,
+      mode,
+      zoomMode,
+      zoom,
+      topbarHidden,
+    });
+  }, [doc, activeChapterId, currentPageNum, layoutMode, mode, zoomMode, zoom, topbarHidden]);
+
+  // Persist structural edits whenever docVersion updates while dirty
+  useEffect(() => {
+    if (!hydratedRef.current || !doc || !isDirty) return;
+    schedulePersistEdits();
+  }, [doc, docVersion, isDirty, schedulePersistEdits]);
 
   // Capture browser PWA install prompt
   useEffect(() => {
@@ -408,7 +567,14 @@ export function App() {
       const ch = chapters.find((c) => c.id === chapterId);
       if (!ch) return;
       try {
-        const buf = await readChapterBuffer(ch);
+        let buf: ArrayBuffer;
+        try {
+          buf = await readChapterBuffer(ch);
+        } catch {
+          const cached = chapterBuffersRef.current.get(ch.id);
+          if (!cached) throw new Error('Failed to load chapter');
+          buf = cached;
+        }
         await loadSingleBuffer(buf, ch.fileName, ch.fileHandle, chapters, ch.id);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Failed to load chapter', true);
@@ -440,7 +606,14 @@ export function App() {
         if (isCurrent && docRef.current) {
           targetDoc = docRef.current;
         } else {
-          const buf = await readChapterBuffer(ch);
+          let buf: ArrayBuffer;
+          try {
+            buf = await readChapterBuffer(ch);
+          } catch {
+            const cached = chapterBuffersRef.current.get(ch.id);
+            if (!cached) throw new Error(`Failed to read chapter ${ch.fileName}`);
+            buf = cached;
+          }
           targetDoc = await parseDocxArrayBuffer(buf, ch.fileName, ch.fileHandle);
           shouldDispose = true;
         }
@@ -449,6 +622,7 @@ export function App() {
         const pageCount = res.pages.length;
         setStartPageNumber(targetDoc, cursor);
         const blob = await exportDocxBlob(targetDoc);
+        chapterBuffersRef.current.set(ch.id, await blob.arrayBuffer());
 
         if (ch.fileHandle) {
           try {
@@ -484,6 +658,7 @@ export function App() {
       }
 
       setChapters(updatedSummaries);
+      void persistChapterList(updatedSummaries);
 
       if (fallbackZip) {
         const zipBlob = await fallbackZip.generateAsync({ type: 'blob' });
@@ -503,13 +678,28 @@ export function App() {
 
   const handleSave = useCallback(async () => {
     if (!doc) return;
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
     setLoadingMsg('Saving .docx...');
     try {
       const blob = await exportDocxBlob(doc);
+      const markSaved = async () => {
+        const chId = activeChapterIdRef.current;
+        if (!chId) return;
+        const buf = await blob.arrayBuffer();
+        chapterBuffersRef.current.set(chId, buf);
+        const nextList = chaptersRef.current.map((c) => (c.id === chId ? { ...c, dirty: false } : c));
+        setChapters(nextList);
+        await persistChapterList(nextList, chId, false);
+      };
+
       if (doc.fileHandle) {
         try {
           await writeBlobToHandle(doc.fileHandle, blob);
           setIsDirty(false);
+          await markSaved();
           showToast(`Saved "${doc.fileName}" in place`);
           return;
         } catch {
@@ -518,6 +708,7 @@ export function App() {
       }
       downloadBlob(blob, doc.fileName);
       setIsDirty(false);
+      await markSaved();
       showToast(`Exported "${doc.fileName}"`);
     } catch (err) {
       console.error(err);
@@ -525,7 +716,42 @@ export function App() {
     } finally {
       setLoadingMsg(null);
     }
-  }, [doc, showToast]);
+  }, [doc, persistChapterList, showToast]);
+
+  const handleCloseDoc = useCallback(async () => {
+    if (isDirty) {
+      const ok = window.confirm('You have unsaved changes not yet exported to .docx. Close this document?');
+      if (!ok) return;
+    }
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    if (docRef.current) {
+      disposeDocxPackage(docRef.current);
+      docRef.current = null;
+    }
+    chapterBuffersRef.current.clear();
+    chaptersRef.current = [];
+    activeChapterIdRef.current = null;
+    setDoc(null);
+    setPages([]);
+    setHeadingPageMap(new Map());
+    setChapters([]);
+    setActiveChapterId(null);
+    setIsDirty(false);
+    setTopbarHidden(false);
+    setSidebarOpen(false);
+    setMode('view');
+    setZoomMode('fit');
+    setSearchOpen(false);
+    setFloatingPill(null);
+    setUndoStack([]);
+    setRedoStack([]);
+    activeSnapshotRef.current = null;
+    setActivePId(null);
+    await clearPersistedSession();
+  }, [isDirty]);
 
   const handleJumpToPage = useCallback(
     (displayPage: number) => {
@@ -660,8 +886,9 @@ export function App() {
       patchParagraphElement(docRef.current, pId, el);
       setIsDirty(true);
       commitUndoPair(before, pId);
+      schedulePersistEdits();
     },
-    [commitUndoPair],
+    [commitUndoPair, schedulePersistEdits],
   );
 
   const handleToggleCheckbox = useCallback(
@@ -727,8 +954,9 @@ export function App() {
       patchParagraphElement(docRef.current, pId, pEl);
       commitUndoPair(before, pId);
       setIsDirty(true);
+      schedulePersistEdits();
     },
-    [commitUndoPair],
+    [commitUndoPair, schedulePersistEdits],
   );
 
   const handleTextColor = useCallback(
@@ -745,8 +973,9 @@ export function App() {
       patchParagraphElement(docRef.current, pId, pEl);
       commitUndoPair(before, pId);
       setIsDirty(true);
+      schedulePersistEdits();
     },
-    [commitUndoPair],
+    [commitUndoPair, schedulePersistEdits],
   );
 
   const wrapRangeWithHighlight = useCallback(
@@ -792,11 +1021,12 @@ export function App() {
       patchParagraphElement(docRef.current, pId, pEl);
       commitUndoPair(before, pId);
       setIsDirty(true);
+      schedulePersistEdits();
       if (syncDomVersion) {
         setDocVersion((v) => v + 1);
       }
     },
-    [commitUndoPair],
+    [commitUndoPair, schedulePersistEdits],
   );
 
   const resolveTargetParagraphId = useCallback((): string | null => {
@@ -883,6 +1113,7 @@ export function App() {
             patchParagraphElement(docRef.current, pId, startP);
             commitUndoPair(before, pId);
             setIsDirty(true);
+            schedulePersistEdits();
             return;
           } catch {
             // Fall through to whole-paragraph update
@@ -912,7 +1143,7 @@ export function App() {
       setIsDirty(true);
       setDocVersion((v) => v + 1);
     },
-    [commitUndoPair, resolveTargetParagraphId],
+    [commitUndoPair, resolveTargetParagraphId, schedulePersistEdits],
   );
 
   const handleStyleChange = useCallback(
@@ -961,7 +1192,7 @@ export function App() {
       setIsDirty(true);
       setDocVersion((v) => v + 1);
     },
-    [commitUndoPair, resolveTargetParagraphId],
+    [commitUndoPair, resolveTargetParagraphId, schedulePersistEdits],
   );
 
   const handleLineSpacingChange = useCallback(
@@ -1118,10 +1349,30 @@ export function App() {
     [layoutMode, searchRanges],
   );
 
-  // Global keyboard shortcuts (Ctrl/Cmd+S, Ctrl/Cmd+F, Ctrl/Cmd+Z, Book Left/Right arrows)
+  // Global keyboard shortcuts (Ctrl/Cmd+S/F/Z, DOCX-only Cmd +/-/0 zoom, Hide/Show bar, Book arrows)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
+      if (mod && docRef.current) {
+        if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') {
+          e.preventDefault();
+          setZoomMode('manual');
+          setZoom((prev) => Number(Math.min(2.5, prev + 0.1).toFixed(2)));
+          return;
+        }
+        if (e.key === '-' || e.key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract') {
+          e.preventDefault();
+          setZoomMode('manual');
+          setZoom((prev) => Number(Math.max(0.35, prev - 0.1).toFixed(2)));
+          return;
+        }
+        if (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') {
+          e.preventDefault();
+          setZoomMode('fit');
+          setZoom(computeFitZoom(docRef.current.section.pageWidthPx, docRef.current.section.pageHeightPx));
+          return;
+        }
+      }
       if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (docRef.current) handleSave();
@@ -1164,23 +1415,30 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleNextPage, handlePrevPage, handleRedo, handleSave, handleToggleTopbar, handleUndo, layoutMode, mode, topbarHidden]);
+  }, [computeFitZoom, handleNextPage, handlePrevPage, handleRedo, handleSave, handleToggleTopbar, handleUndo, layoutMode, mode, topbarHidden]);
 
-  // Warn before closing tab with unsaved changes
+  // Intercept trackpad pinch-to-zoom / Ctrl+wheel so only the DOCX page zooms
   useEffect(() => {
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (isDirty) {
+    const onWheel = (e: WheelEvent) => {
+      if (!docRef.current) return;
+      if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        e.returnValue = '';
+        const delta = -e.deltaY;
+        const step = Math.abs(delta) < 25 ? delta * 0.008 : delta > 0 ? 0.1 : -0.1;
+        setZoomMode('manual');
+        setZoom((prev) => Number(Math.min(2.5, Math.max(0.35, prev + step)).toFixed(2)));
       }
     };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [isDirty]);
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => window.removeEventListener('wheel', onWheel);
+  }, []);
 
-  // Cleanup ObjectURLs on unmount
+  // Cleanup ObjectURLs & timers on unmount
   useEffect(() => {
     return () => {
+      if (persistTimerRef.current !== null) {
+        window.clearTimeout(persistTimerRef.current);
+      }
       if (docRef.current) disposeDocxPackage(docRef.current);
     };
   }, []);
@@ -1277,6 +1535,7 @@ export function App() {
           onSave={handleSave}
           canSaveInPlace={canSaveInPlace}
           onHideTopbar={handleHideTopbar}
+          onCloseDoc={handleCloseDoc}
         />
       )}
 

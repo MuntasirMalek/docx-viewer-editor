@@ -206,6 +206,8 @@ interface PageCanvasProps {
   doc: DocxPackage;
   pages: PaginatedPage[];
   zoom: number;
+  layoutMode: 'book' | 'scroll';
+  activePageNum: number;
   editable: boolean;
   docVersion: number;
   viewportRef: React.RefObject<HTMLDivElement>;
@@ -221,6 +223,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
   doc,
   pages,
   zoom,
+  layoutMode,
+  activePageNum,
   editable,
   docVersion,
   viewportRef,
@@ -235,6 +239,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
   const totalPages = pages.length;
 
   useEffect(() => {
+    if (layoutMode !== 'scroll') return;
     const root = viewportRef.current;
     if (!root || pages.length === 0) return;
 
@@ -265,7 +270,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
     const slots = root.querySelectorAll('.docx-page-slot');
     slots.forEach((s) => io.observe(s));
     return () => io.disconnect();
-  }, [pages, viewportRef, onVisiblePageChange]);
+  }, [layoutMode, pages, viewportRef, onVisiblePageChange]);
 
   const headerFirstHtml = useMemo(() => {
     if (!section.titlePg || !section.headerFirstTarget) return '';
@@ -297,7 +302,11 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
   const bodyW = section.pageWidthPx - section.marginLeftPx - section.marginRightPx;
 
   return (
-    <div onMouseUp={onSelectionMouseUp} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '20px' }}>
+    <div
+      className={layoutMode === 'book' ? 'book-mode' : undefined}
+      onMouseUp={onSelectionMouseUp}
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '20px' }}
+    >
       {pages.map((page) => {
         const useFirstHf = page.isFirstPage && section.titlePg;
         const headerHtml = useFirstHf
@@ -311,10 +320,12 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
           ? renderHeaderFooterHtml(activeFooterDoc, doc.stylesXml, page.displayPageNum, totalPages)
           : '';
 
+        const isActiveBookPage = layoutMode === 'book' && page.displayPageNum === activePageNum;
+
         return (
           <div
             key={`${doc.id}-p-${page.pageIndex}`}
-            className="docx-page-slot"
+            className={`docx-page-slot${isActiveBookPage ? ' is-active-page' : ''}`}
             data-page-num={page.displayPageNum}
             style={{ width: `${slotW}px`, height: `${slotH}px` }}
           >
@@ -324,66 +335,72 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                 width: `${section.pageWidthPx}px`,
                 height: `${section.pageHeightPx}px`,
                 transform: `scale(${zoom})`,
-                paddingTop: `${section.marginTopPx}px`,
-                paddingRight: `${section.marginRightPx}px`,
-                paddingBottom: `${section.marginBottomPx}px`,
-                paddingLeft: `${section.marginLeftPx}px`,
               }}
             >
-              {headerHtml && (
-                <div
-                  className="docx-page-header"
-                  style={{
-                    top: `${section.headerTopPx}px`,
-                    paddingLeft: `${section.marginLeftPx}px`,
-                    paddingRight: `${section.marginRightPx}px`,
-                  }}
-                  dangerouslySetInnerHTML={{ __html: headerHtml }}
-                />
-              )}
+              <div
+                className="docx-page-inner"
+                style={{
+                  paddingTop: `${section.marginTopPx}px`,
+                  paddingRight: `${section.marginRightPx}px`,
+                  paddingBottom: `${section.marginBottomPx}px`,
+                  paddingLeft: `${section.marginLeftPx}px`,
+                }}
+              >
+                {headerHtml && (
+                  <div
+                    className="docx-page-header"
+                    style={{
+                      top: `${section.headerTopPx}px`,
+                      paddingLeft: `${section.marginLeftPx}px`,
+                      paddingRight: `${section.marginRightPx}px`,
+                    }}
+                    dangerouslySetInnerHTML={{ __html: headerHtml }}
+                  />
+                )}
 
-              <div className="docx-page-body" style={{ width: `${bodyW}px` }}>
-                {page.slices.map((slice, sIdx) =>
-                  slice.kind === 'paragraph' ? (
-                    <DocParagraph
-                      key={slice.block.pId}
-                      block={slice.block}
-                      editable={editable}
-                      docVersion={docVersion}
-                      onFocusParagraph={onFocusParagraph}
-                      onBeginParagraphSnapshot={onBeginParagraphSnapshot}
-                      onInputParagraph={onInputParagraph}
-                      onToggleCheckbox={onToggleCheckbox}
-                    />
-                  ) : (
-                    <DocTableSlice
-                      key={`${slice.table.tId}-s-${sIdx}`}
-                      table={slice.table}
-                      headerRows={slice.headerRows}
-                      bodyRows={slice.bodyRows}
-                      isContinuation={slice.isContinuation}
-                      editable={editable}
-                      docVersion={docVersion}
-                      onFocusParagraph={onFocusParagraph}
-                      onBeginParagraphSnapshot={onBeginParagraphSnapshot}
-                      onInputParagraph={onInputParagraph}
-                      onToggleCheckbox={onToggleCheckbox}
-                    />
-                  ),
+                <div className="docx-page-body" style={{ width: `${bodyW}px` }}>
+                  {page.slices.map((slice, sIdx) =>
+                    slice.kind === 'paragraph' ? (
+                      <DocParagraph
+                        key={slice.block.pId}
+                        block={slice.block}
+                        editable={editable}
+                        docVersion={docVersion}
+                        onFocusParagraph={onFocusParagraph}
+                        onBeginParagraphSnapshot={onBeginParagraphSnapshot}
+                        onInputParagraph={onInputParagraph}
+                        onToggleCheckbox={onToggleCheckbox}
+                      />
+                    ) : (
+                      <DocTableSlice
+                        key={`${slice.table.tId}-s-${sIdx}`}
+                        table={slice.table}
+                        headerRows={slice.headerRows}
+                        bodyRows={slice.bodyRows}
+                        isContinuation={slice.isContinuation}
+                        editable={editable}
+                        docVersion={docVersion}
+                        onFocusParagraph={onFocusParagraph}
+                        onBeginParagraphSnapshot={onBeginParagraphSnapshot}
+                        onInputParagraph={onInputParagraph}
+                        onToggleCheckbox={onToggleCheckbox}
+                      />
+                    ),
+                  )}
+                </div>
+
+                {footerHtml && (
+                  <div
+                    className="docx-page-footer"
+                    style={{
+                      bottom: `${section.footerBottomPx}px`,
+                      paddingLeft: `${section.marginLeftPx}px`,
+                      paddingRight: `${section.marginRightPx}px`,
+                    }}
+                    dangerouslySetInnerHTML={{ __html: footerHtml }}
+                  />
                 )}
               </div>
-
-              {footerHtml && (
-                <div
-                  className="docx-page-footer"
-                  style={{
-                    bottom: `${section.footerBottomPx}px`,
-                    paddingLeft: `${section.marginLeftPx}px`,
-                    paddingRight: `${section.marginRightPx}px`,
-                  }}
-                  dangerouslySetInnerHTML={{ __html: footerHtml }}
-                />
-              )}
             </div>
           </div>
         );

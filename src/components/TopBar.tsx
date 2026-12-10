@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Eye,
   FileText,
   FolderOpen,
+  Moon,
   PanelLeft,
   Pencil,
   Printer,
   Save,
+  ScrollText,
   Search,
   Sun,
   ZoomIn,
@@ -27,14 +30,20 @@ interface TopBarProps {
   currentPageNum: number;
   startPageNum: number;
   totalPagesInDoc: number;
+  canPrevPage: boolean;
+  canNextPage: boolean;
+  onPrevPage: () => void;
+  onNextPage: () => void;
   onJumpToPage: (displayPage: number) => void;
   zoom: number;
   onZoomChange: (z: number) => void;
   onFitWidth: () => void;
+  layoutMode: 'book' | 'scroll';
+  onToggleLayoutMode: () => void;
   mode: 'view' | 'edit';
   onModeChange: (m: 'view' | 'edit') => void;
-  warmPaper: boolean;
-  onToggleWarmPaper: () => void;
+  darkMode: boolean;
+  onToggleDarkMode: () => void;
   onToggleSearch: () => void;
   onPrint: () => void;
   onSave: () => void;
@@ -53,14 +62,20 @@ export const TopBar: React.FC<TopBarProps> = ({
   currentPageNum,
   startPageNum,
   totalPagesInDoc,
+  canPrevPage,
+  canNextPage,
+  onPrevPage,
+  onNextPage,
   onJumpToPage,
   zoom,
   onZoomChange,
   onFitWidth,
+  layoutMode,
+  onToggleLayoutMode,
   mode,
   onModeChange,
-  warmPaper,
-  onToggleWarmPaper,
+  darkMode,
+  onToggleDarkMode,
   onToggleSearch,
   onPrint,
   onSave,
@@ -121,9 +136,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="page-nav-pill" title={`Pages ${startPageNum}–${endPageNum} (${totalPagesInDoc} pages in chapter)`}>
             <button
               className="edit-btn"
-              onClick={() => onJumpToPage(currentPageNum - 1)}
-              disabled={currentPageNum <= startPageNum}
-              title="Previous Page"
+              onClick={onPrevPage}
+              disabled={!canPrevPage}
+              title="Previous Page (←)"
             >
               <ChevronLeft size={16} />
             </button>
@@ -155,9 +170,9 @@ export const TopBar: React.FC<TopBarProps> = ({
 
             <button
               className="edit-btn"
-              onClick={() => onJumpToPage(currentPageNum + 1)}
-              disabled={currentPageNum >= endPageNum}
-              title="Next Page"
+              onClick={onNextPage}
+              disabled={!canNextPage}
+              title="Next Page (→)"
             >
               <ChevronRight size={16} />
             </button>
@@ -193,13 +208,30 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
 
             <button
-              className={`icon-btn ${warmPaper ? 'active' : ''}`}
-              onClick={onToggleWarmPaper}
-              title="Toggle Eye-Care Warm Paper"
+              className={`icon-btn ${layoutMode === 'book' ? 'active' : ''}`}
+              onClick={onToggleLayoutMode}
+              title={
+                layoutMode === 'book'
+                  ? 'Book Mode (Single Page) — Click for Continuous Scroll'
+                  : 'Scroll Mode — Click for Single-Page Book Mode'
+              }
             >
-              <Sun size={16} />
+              {layoutMode === 'book' ? <BookOpen size={16} /> : <ScrollText size={16} />}
             </button>
+          </>
+        )}
 
+        <button
+          className={`icon-btn ${darkMode ? 'active' : ''}`}
+          onClick={onToggleDarkMode}
+          title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          aria-label="Toggle Dark Mode"
+        >
+          {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+        </button>
+
+        {hasDoc && (
+          <>
             <div className="mode-switch" role="tablist" aria-label="Viewer or Editor Mode">
               <button
                 className={`mode-btn ${mode === 'view' ? 'active' : ''}`}

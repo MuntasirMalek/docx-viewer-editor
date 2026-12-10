@@ -7,6 +7,14 @@
   contain-intrinsic-size: 794px 1122px;
 }
 
+.book-mode .docx-page-slot:not(.is-active-page) {
+  display: none;
+}
+
+.book-mode .docx-page-slot.is-active-page {
+  content-visibility: visible;
+}
+
 .docx-page {
   position: relative;
   background: #ffffff;
@@ -16,6 +24,22 @@
   transform-origin: top left;
   color: #1e293b;
   font-family: 'Calibri', 'Inter', 'Kohinoor Bangla', 'Hind Siliguri', 'Noto Sans Bengali', sans-serif;
+}
+
+.docx-page-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+[data-theme='dark'] .docx-page {
+  background: #1a1a1a;
+}
+
+[data-theme='dark'] .docx-page-inner {
+  filter: invert(0.9) hue-rotate(180deg);
 }
 
 .docx-page-header {
@@ -170,9 +194,15 @@ mark[data-search-hl='1'].current-match {
   .search-bar,
   .note-popover,
   .floating-hl-pill,
+  .book-nav-btn,
+  .book-page-pill,
   .toast,
   .loading-banner {
     display: none !important;
+  }
+
+  .book-mode .docx-page-slot:not(.is-active-page) {
+    display: block !important;
   }
 
   .docx-page-slot {
@@ -194,6 +224,12 @@ mark[data-search-hl='1'].current-match {
     box-shadow: none !important;
     border-radius: 0 !important;
     margin: 0 auto !important;
+    background: #ffffff !important;
+  }
+
+  [data-theme='dark'] .docx-page-inner,
+  .docx-page-inner {
+    filter: none !important;
     background: #ffffff !important;
   }
 }

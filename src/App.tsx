@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { EditBar, HIGHLIGHT_PALETTE } from './components/EditBar';
 import { PageCanvas } from './components/PageCanvas';
 import { SearchBar } from './components/SearchBar';
@@ -51,14 +52,27 @@ export function App() {
   const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
 
   const [mode, setMode] = useState<'view' | 'edit'>('view');
+  const [layoutMode, setLayoutMode] = useState<'book' | 'scroll'>('book');
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1060 : true,
   );
-  const [warmPaper, setWarmPaper] = useState(false);
+  const [darkMode, setDarkMode] = useState(() =>
+    typeof window !== 'undefined' ? localStorage.getItem('docx-viewer-dark') === '1' : false,
+  );
   const [zoom, setZoom] = useState(1);
   const [currentPageNum, setCurrentPageNum] = useState(1);
   const [isDirty, setIsDirty] = useState(false);
   const [docVersion, setDocVersion] = useState(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('docx-viewer-dark', darkMode ? '1' : '0');
+    } catch {
+      // Ignore storage errors in restricted contexts
+    }
+  }, [darkMode]);
+
+  const pendingChapterLandRef = useRef<'first' | 'last'>('first');
 
   const [loadingMsg, setLoadingMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
@@ -95,13 +109,18 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Fit width helper
-  const computeFitZoom = useCallback((pageWidthPx: number) => {
-    const vp = viewportRef.current;
-    if (!vp) return 1;
-    const avail = Math.max(320, vp.clientWidth - 48);
-    return Number(Math.min(1.35, Math.max(0.55, avail / pageWidthPx)).toFixed(2));
-  }, []);
+  // Fit width helper (accounts for left/right arrow margins in book mode)
+  const computeFitZoom = useCallback(
+    (pageWidthPx: number, overrideLayout?: 'book' | 'scroll') => {
+      const vp = viewportRef.current;
+      if (!vp) return 1;
+      const lm = overrideLayout ?? layoutMode;
+      const hPad = lm === 'book' && vp.clientWidth > 680 ? 140 : 48;
+      const avail = Math.max(300, vp.clientWidth - hPad);
+      return Number(Math.min(1.35, Math.max(0.55, avail / pageWidthPx)).toFixed(2));
+    },
+    [layoutMode],
+  );
 
   const runPagination = useCallback(async (targetDoc: DocxPackage, overrideStart?: number) => {
     const res = await paginateDocument(targetDoc, overrideStart);
@@ -127,10 +146,16 @@ export function App() {
           disposeDocxPackage(docRef.current);
         }
 
+        const landTarget =
+          pendingChapterLandRef.current === 'last' && res.pages.length > 0
+            ? res.pages[res.pages.length - 1].displayPageNum
+            : (res.pages[0]?.displayPageNum ?? parsed.section.startPage);
+        pendingChapterLandRef.current = 'first';
+
         setDoc(parsed);
         setPages(res.pages);
         setHeadingPageMap(res.headingPageMap);
-        setCurrentPageNum(res.pages[0]?.displayPageNum ?? parsed.section.startPage);
+        setCurrentPageNum(landTarget);
         setIsDirty(false);
         setUndoStack([]);
         setRedoStack([]);
@@ -386,27 +411,72 @@ export function App() {
       const minP = pages[0].displayPageNum;
       const maxP = pages[pages.length - 1].displayPageNum;
       const clamped = Math.max(minP, Math.min(maxP, displayPage));
-      const el = viewportRef.current.querySelector(`.docx-page-slot[data-page-num="${clamped}"]`) as HTMLElement | null;
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        setCurrentPageNum(clamped);
+      setCurrentPageNum(clamped);
+      setFloatingPill(null);
+      if (layoutMode === 'book') {
+        viewportRef.current.scrollTo({ top: 0 });
+      } else {
+        const el = viewportRef.current.querySelector(`.docx-page-slot[data-page-num="${clamped}"]`) as HTMLElement | null;
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
       }
     },
-    [pages],
+    [layoutMode, pages],
   );
+
+  const activeChIdx = useMemo(
+    () => chapters.findIndex((c) => c.id === activeChapterId),
+    [chapters, activeChapterId],
+  );
+  const minDocPage = pages[0]?.displayPageNum ?? doc?.section.startPage ?? 1;
+  const maxDocPage = pages[pages.length - 1]?.displayPageNum ?? minDocPage;
+
+  const canPrevPage = currentPageNum > minDocPage || (!isDirty && activeChIdx > 0);
+  const canNextPage =
+    currentPageNum < maxDocPage || (!isDirty && activeChIdx >= 0 && activeChIdx < chapters.length - 1);
+
+  const handlePrevPage = useCallback(() => {
+    if (!doc || pages.length === 0) return;
+    if (currentPageNum > minDocPage) {
+      handleJumpToPage(currentPageNum - 1);
+    } else if (!isDirty && activeChIdx > 0) {
+      pendingChapterLandRef.current = 'last';
+      handleSelectChapter(chapters[activeChIdx - 1].id);
+    }
+  }, [activeChIdx, chapters, currentPageNum, doc, handleJumpToPage, handleSelectChapter, isDirty, minDocPage, pages.length]);
+
+  const handleNextPage = useCallback(() => {
+    if (!doc || pages.length === 0) return;
+    if (currentPageNum < maxDocPage) {
+      handleJumpToPage(currentPageNum + 1);
+    } else if (!isDirty && activeChIdx >= 0 && activeChIdx < chapters.length - 1) {
+      pendingChapterLandRef.current = 'first';
+      handleSelectChapter(chapters[activeChIdx + 1].id);
+    }
+  }, [activeChIdx, chapters, currentPageNum, doc, handleJumpToPage, handleSelectChapter, isDirty, maxDocPage, pages.length]);
 
   const handleJumpToHeading = useCallback(
     (pId: string, pageNum?: number) => {
       if (!viewportRef.current) return;
       const targetEl = viewportRef.current.querySelector(`[data-pid="${pId}"]`) as HTMLElement | null;
-      if (targetEl) {
+      const slotEl = targetEl?.closest('.docx-page-slot') as HTMLElement | null;
+      const resolvedPage = pageNum ?? (slotEl ? parseInt(slotEl.dataset.pageNum || '', 10) : undefined);
+
+      if (layoutMode === 'book' && resolvedPage !== undefined && Number.isFinite(resolvedPage)) {
+        setCurrentPageNum(resolvedPage);
+        requestAnimationFrame(() => {
+          const el = viewportRef.current?.querySelector(`[data-pid="${pId}"]`) as HTMLElement | null;
+          el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      } else if (targetEl) {
         targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        if (pageNum !== undefined) setCurrentPageNum(pageNum);
-      } else if (pageNum !== undefined) {
-        handleJumpToPage(pageNum);
+        if (resolvedPage !== undefined) setCurrentPageNum(resolvedPage);
+      } else if (resolvedPage !== undefined) {
+        handleJumpToPage(resolvedPage);
       }
     },
-    [handleJumpToPage],
+    [handleJumpToPage, layoutMode],
   );
 
   // Editing + Undo/Redo handlers
@@ -728,9 +798,16 @@ export function App() {
     }
     if (matches[0]) {
       const pEl = findEnclosingParagraph(matches[0].startContainer) || matches[0].startContainer.parentElement;
-      pEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const slot = pEl?.closest('.docx-page-slot') as HTMLElement | null;
+      const targetPg = slot ? parseInt(slot.dataset.pageNum || '', 10) : NaN;
+      if (layoutMode === 'book' && Number.isFinite(targetPg)) {
+        setCurrentPageNum(targetPg);
+        requestAnimationFrame(() => pEl?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+      } else {
+        pEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
     }
-  }, [searchOpen, searchQuery, pages, docVersion]);
+  }, [searchOpen, searchQuery, pages, docVersion, layoutMode]);
 
   const jumpSearchMatch = useCallback(
     (nextIdx: number) => {
@@ -744,12 +821,19 @@ export function App() {
         cssAny.highlights.set('search-active', new HighlightCtor(r));
       }
       const pEl = findEnclosingParagraph(r.startContainer) || r.startContainer.parentElement;
-      pEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const slot = pEl?.closest('.docx-page-slot') as HTMLElement | null;
+      const targetPg = slot ? parseInt(slot.dataset.pageNum || '', 10) : NaN;
+      if (layoutMode === 'book' && Number.isFinite(targetPg)) {
+        setCurrentPageNum(targetPg);
+        requestAnimationFrame(() => pEl?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+      } else {
+        pEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
     },
-    [searchRanges],
+    [layoutMode, searchRanges],
   );
 
-  // Global keyboard shortcuts (Ctrl/Cmd+S, Ctrl/Cmd+F, Ctrl/Cmd+Z)
+  // Global keyboard shortcuts (Ctrl/Cmd+S, Ctrl/Cmd+F, Ctrl/Cmd+Z, Book Left/Right arrows)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -769,11 +853,25 @@ export function App() {
           e.preventDefault();
           handleUndo();
         }
+      } else if (layoutMode === 'book' && docRef.current && !mod && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const insideEditable =
+          Boolean(target?.isContentEditable) ||
+          ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName || '');
+        if (!insideEditable) {
+          if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+            e.preventDefault();
+            handlePrevPage();
+          } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+            e.preventDefault();
+            handleNextPage();
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRedo, handleSave, handleUndo, mode]);
+  }, [handleNextPage, handlePrevPage, handleRedo, handleSave, handleUndo, layoutMode, mode]);
 
   // Warn before closing tab with unsaved changes
   useEffect(() => {
@@ -799,6 +897,7 @@ export function App() {
   return (
     <div
       className="app-shell"
+      data-theme={darkMode ? 'dark' : 'light'}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         if (!doc) return;
@@ -845,17 +944,32 @@ export function App() {
         currentPageNum={currentPageNum}
         startPageNum={doc?.section.startPage ?? 1}
         totalPagesInDoc={pages.length}
+        canPrevPage={canPrevPage}
+        canNextPage={canNextPage}
+        onPrevPage={handlePrevPage}
+        onNextPage={handleNextPage}
         onJumpToPage={handleJumpToPage}
         zoom={zoom}
         onZoomChange={setZoom}
         onFitWidth={() => doc && setZoom(computeFitZoom(doc.section.pageWidthPx))}
+        layoutMode={layoutMode}
+        onToggleLayoutMode={() => {
+          const next = layoutMode === 'book' ? 'scroll' : 'book';
+          setLayoutMode(next);
+          if (doc) setZoom(computeFitZoom(doc.section.pageWidthPx, next));
+          if (next === 'scroll') {
+            requestAnimationFrame(() => handleJumpToPage(currentPageNum));
+          } else {
+            viewportRef.current?.scrollTo({ top: 0 });
+          }
+        }}
         mode={mode}
         onModeChange={(m) => {
           setMode(m);
           setFloatingPill(null);
         }}
-        warmPaper={warmPaper}
-        onToggleWarmPaper={() => setWarmPaper((w) => !w)}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
         onToggleSearch={() => setSearchOpen((o) => !o)}
         onPrint={() => window.print()}
         onSave={handleSave}
@@ -934,26 +1048,59 @@ export function App() {
             />
           )}
 
-          <main
-            ref={viewportRef}
-            className={`viewport ${warmPaper ? 'warm-paper' : ''}`}
-            onScroll={() => floatingPill && setFloatingPill(null)}
-          >
-            <PageCanvas
-              doc={doc}
-              pages={pages}
-              zoom={zoom}
-              editable={mode === 'edit'}
-              docVersion={docVersion}
-              viewportRef={viewportRef}
-              onVisiblePageChange={setCurrentPageNum}
-              onFocusParagraph={handleFocusParagraph}
-              onBeginParagraphSnapshot={handleBeginParagraphSnapshot}
-              onInputParagraph={handleInputParagraph}
-              onToggleCheckbox={handleToggleCheckbox}
-              onSelectionMouseUp={handleSelectionMouseUp}
-            />
-          </main>
+          <div className="viewport-wrap">
+            <main
+              ref={viewportRef}
+              className={`viewport ${layoutMode === 'book' ? 'is-book-mode' : ''}`}
+              onScroll={() => floatingPill && setFloatingPill(null)}
+            >
+              <PageCanvas
+                doc={doc}
+                pages={pages}
+                zoom={zoom}
+                layoutMode={layoutMode}
+                activePageNum={currentPageNum}
+                editable={mode === 'edit'}
+                docVersion={docVersion}
+                viewportRef={viewportRef}
+                onVisiblePageChange={setCurrentPageNum}
+                onFocusParagraph={handleFocusParagraph}
+                onBeginParagraphSnapshot={handleBeginParagraphSnapshot}
+                onInputParagraph={handleInputParagraph}
+                onToggleCheckbox={handleToggleCheckbox}
+                onSelectionMouseUp={handleSelectionMouseUp}
+              />
+
+              {layoutMode === 'book' && pages.length > 0 && (
+                <div className="book-page-pill">
+                  Page {currentPageNum} {minDocPage > 1 ? `of ${maxDocPage} (${pages.length}p)` : `of ${pages.length}`}
+                </div>
+              )}
+            </main>
+
+            {layoutMode === 'book' && pages.length > 0 && (
+              <>
+                <button
+                  className="book-nav-btn prev"
+                  onClick={handlePrevPage}
+                  disabled={!canPrevPage}
+                  title="Previous Page (←)"
+                  aria-label="Previous Page"
+                >
+                  <ChevronLeft size={24} />
+                </button>
+                <button
+                  className="book-nav-btn next"
+                  onClick={handleNextPage}
+                  disabled={!canNextPage}
+                  title="Next Page (→)"
+                  aria-label="Next Page"
+                >
+                  <ChevronRight size={24} />
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 

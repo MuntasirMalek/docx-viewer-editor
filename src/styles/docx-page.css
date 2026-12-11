@@ -8,7 +8,11 @@
 }
 
 .book-mode {
-  margin: auto 0;
+  margin: auto;
+}
+
+.scroll-mode {
+  margin: 0 auto;
 }
 
 .book-mode .docx-page-slot:not(.is-active-page) {
@@ -206,7 +210,11 @@ mark[data-search-hl='1'].current-match {
   }
 
   .book-mode {
-  margin: auto 0;
+  margin: auto;
+}
+
+.scroll-mode {
+  margin: 0 auto;
 }
 
 .book-mode .docx-page-slot:not(.is-active-page) {

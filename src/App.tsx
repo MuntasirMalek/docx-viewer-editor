@@ -38,6 +38,7 @@ import {
 } from './ooxml/serializer';
 import {
   PersistedChapter,
+  ZoomMode,
   clearPersistedSession,
   loadPersistedChapters,
   loadSessionMeta,
@@ -78,15 +79,15 @@ export function App() {
   const [chapters, setChapters] = useState<BookChapterSummary[]>([]);
   const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
 
-  const [mode, setMode] = useState<'view' | 'edit'>('view');
+  const [mode, setMode] = useState<'view' | 'edit'>('edit');
   const [layoutMode, setLayoutMode] = useState<'book' | 'scroll'>('book');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(() =>
     typeof window !== 'undefined' ? localStorage.getItem('docx-viewer-dark') === '1' : false,
   );
   const [zoom, setZoom] = useState(1);
-  const [zoomMode, setZoomMode] = useState<'fit' | 'manual'>('fit');
-  const [topbarHidden, setTopbarHidden] = useState(false);
+  const [zoomMode, setZoomMode] = useState<ZoomMode>('fit');
+  const [topbarHidden, setTopbarHidden] = useState(true);
   const [currentPageNum, setCurrentPageNum] = useState(1);
   const [isDirty, setIsDirty] = useState(false);
   const [docVersion, setDocVersion] = useState(0);
@@ -189,13 +190,48 @@ export function App() {
     [layoutMode],
   );
 
+  // Fit full page width to viewport ("Zoom Fit In")
+  const computeFitWidthZoom = useCallback(
+    (pageWidthPx: number, pageHeightPx: number, overrideLayout?: 'book' | 'scroll') => {
+      const vp = viewportRef.current;
+      if (!vp || vp.clientWidth === 0) return 1.83;
+      const availW = Math.max(240, vp.clientWidth - 10);
+      const fitW = Math.floor(Math.min(2.5, Math.max(0.35, availW / pageWidthPx)) * 100) / 100;
+      const fitScreen = computeFitZoom(pageWidthPx, pageHeightPx, overrideLayout);
+      if (fitW < fitScreen + 0.15) {
+        return Math.min(2.5, Math.floor(fitScreen * 1.5 * 100) / 100);
+      }
+      return fitW;
+    },
+    [computeFitZoom],
+  );
+
+  const handleToggleFitZoom = useCallback(() => {
+    const curDoc = docRef.current;
+    if (!curDoc) return;
+    const fitZoom = computeFitZoom(curDoc.section.pageWidthPx, curDoc.section.pageHeightPx);
+    const fitWidthZoom = computeFitWidthZoom(curDoc.section.pageWidthPx, curDoc.section.pageHeightPx);
+    const isAtFit =
+      zoomMode === 'fit' || (zoomMode === 'manual' && Math.abs(zoom - fitZoom) < 0.015);
+    if (isAtFit) {
+      setZoomMode('fit-width');
+      setZoom(fitWidthZoom);
+    } else {
+      setZoomMode('fit');
+      setZoom(fitZoom);
+    }
+  }, [computeFitWidthZoom, computeFitZoom, zoom, zoomMode]);
+
   useEffect(() => {
-    if (!doc || zoomMode !== 'fit') return;
+    if (!doc || (zoomMode !== 'fit' && zoomMode !== 'fit-width')) return;
     const vp = viewportRef.current;
     if (!vp) return;
 
     const applyFit = () => {
-      const next = computeFitZoom(doc.section.pageWidthPx, doc.section.pageHeightPx, layoutMode);
+      const next =
+        zoomMode === 'fit-width'
+          ? computeFitWidthZoom(doc.section.pageWidthPx, doc.section.pageHeightPx, layoutMode)
+          : computeFitZoom(doc.section.pageWidthPx, doc.section.pageHeightPx, layoutMode);
       setZoom((prev) => (Math.abs(prev - next) >= 0.01 ? next : prev));
     };
 
@@ -206,7 +242,7 @@ export function App() {
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [doc, zoomMode, layoutMode, computeFitZoom]);
+  }, [doc, zoomMode, layoutMode, computeFitZoom, computeFitWidthZoom]);
 
   const runPagination = useCallback(async (targetDoc: DocxPackage, overrideStart?: number) => {
     const res = await paginateDocument(targetDoc, overrideStart);
@@ -380,6 +416,12 @@ export function App() {
           });
         }
         if (firstBuffer) {
+          setMode('edit');
+          setTopbarHidden(true);
+          setSidebarOpen(false);
+          setSearchOpen(false);
+          setZoomMode('fit');
+          setFloatingPill(null);
           await loadSingleBuffer(
             firstBuffer,
             summaries[0].fileName,
@@ -438,12 +480,10 @@ export function App() {
 
         if (meta) {
           setLayoutMode(meta.layoutMode);
-          setMode(meta.mode);
           setZoomMode(meta.zoomMode);
           if (meta.zoomMode === 'manual') {
             setZoom(meta.zoom);
           }
-          setTopbarHidden(meta.topbarHidden);
         }
 
         chapterBuffersRef.current.clear();
@@ -740,9 +780,9 @@ export function App() {
     setChapters([]);
     setActiveChapterId(null);
     setIsDirty(false);
-    setTopbarHidden(false);
+    setTopbarHidden(true);
     setSidebarOpen(false);
-    setMode('view');
+    setMode('edit');
     setZoomMode('fit');
     setSearchOpen(false);
     setFloatingPill(null);
@@ -1368,8 +1408,7 @@ export function App() {
         }
         if (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') {
           e.preventDefault();
-          setZoomMode('fit');
-          setZoom(computeFitZoom(docRef.current.section.pageWidthPx, docRef.current.section.pageHeightPx));
+          handleToggleFitZoom();
           return;
         }
       }
@@ -1394,7 +1433,12 @@ export function App() {
         const insideEditable =
           Boolean(target?.isContentEditable) ||
           ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName || '');
-        if (!insideEditable) {
+        if (insideEditable) {
+          if (e.key === 'Escape' && target?.isContentEditable) {
+            e.preventDefault();
+            target.blur();
+          }
+        } else {
           if (e.key === 'Escape' && topbarHidden) {
             e.preventDefault();
             setTopbarHidden(false);
@@ -1415,7 +1459,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [computeFitZoom, handleNextPage, handlePrevPage, handleRedo, handleSave, handleToggleTopbar, handleUndo, layoutMode, mode, topbarHidden]);
+  }, [handleNextPage, handlePrevPage, handleRedo, handleSave, handleToggleFitZoom, handleToggleTopbar, handleUndo, layoutMode, mode, topbarHidden]);
 
   // Intercept trackpad pinch-to-zoom / Ctrl+wheel so only the DOCX page zooms
   useEffect(() => {
@@ -1508,10 +1552,7 @@ export function App() {
             setZoomMode('manual');
             setZoom(z);
           }}
-          onFitScreen={() => {
-            setZoomMode('fit');
-            if (doc) setZoom(computeFitZoom(doc.section.pageWidthPx, doc.section.pageHeightPx));
-          }}
+          onFitScreen={handleToggleFitZoom}
           layoutMode={layoutMode}
           onToggleLayoutMode={() => {
             const next = layoutMode === 'book' ? 'scroll' : 'book';
@@ -1617,7 +1658,7 @@ export function App() {
           <div className="viewport-wrap">
             <main
               ref={viewportRef}
-              className={`viewport ${layoutMode === 'book' ? 'is-book-mode' : ''}`}
+              className={`viewport ${layoutMode === 'book' ? 'is-book-mode' : ''} ${zoomMode === 'fit-width' ? 'is-fit-width' : ''}`}
               onScroll={() => floatingPill && setFloatingPill(null)}
             >
               <PageCanvas

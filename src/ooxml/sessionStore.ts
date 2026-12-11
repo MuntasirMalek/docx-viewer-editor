@@ -8,12 +8,14 @@ export interface PersistedChapter {
   dirty: boolean;
 }
 
+export type ZoomMode = 'fit' | 'fit-width' | 'manual';
+
 export interface PersistedSessionMeta {
   activeChapterId: string;
   currentPageNum: number;
   layoutMode: 'book' | 'scroll';
   mode: 'view' | 'edit';
-  zoomMode: 'fit' | 'manual';
+  zoomMode: ZoomMode;
   zoom: number;
   topbarHidden: boolean;
 }
@@ -114,13 +116,18 @@ export function loadSessionMeta(): PersistedSessionMeta | null {
           ? parsed.currentPageNum
           : 1,
       layoutMode: parsed.layoutMode === 'scroll' ? 'scroll' : 'book',
-      mode: parsed.mode === 'edit' ? 'edit' : 'view',
-      zoomMode: parsed.zoomMode === 'manual' ? 'manual' : 'fit',
+      mode: parsed.mode === 'view' ? 'view' : 'edit',
+      zoomMode:
+        parsed.zoomMode === 'manual'
+          ? 'manual'
+          : parsed.zoomMode === 'fit-width'
+            ? 'fit-width'
+            : 'fit',
       zoom:
         typeof parsed.zoom === 'number' && Number.isFinite(parsed.zoom)
           ? Math.min(2.5, Math.max(0.35, parsed.zoom))
           : 1,
-      topbarHidden: Boolean(parsed.topbarHidden),
+      topbarHidden: parsed.topbarHidden !== undefined ? Boolean(parsed.topbarHidden) : true,
     };
   } catch {
     return null;

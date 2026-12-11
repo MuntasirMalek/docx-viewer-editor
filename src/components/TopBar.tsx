@@ -39,7 +39,7 @@ interface TopBarProps {
   onNextPage: () => void;
   onJumpToPage: (displayPage: number) => void;
   zoom: number;
-  zoomMode: 'fit' | 'manual';
+  zoomMode: 'fit' | 'fit-width' | 'manual';
   onZoomChange: (z: number) => void;
   onFitScreen: () => void;
   layoutMode: 'book' | 'scroll';
@@ -190,7 +190,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               className="zoom-lbl"
               onClick={onFitScreen}
-              title={zoomMode === 'fit' ? 'Fit to Screen (active, ⌘0)' : 'Click to Fit to Screen (⌘0)'}
+              title={
+                zoomMode === 'fit'
+                  ? 'Fit to Screen — Click to Zoom Fit Width (⌘0)'
+                  : zoomMode === 'fit-width'
+                    ? 'Fit Width — Click to Fit to Screen (⌘0)'
+                    : 'Click to Fit to Screen (⌘0)'
+              }
             >
               {Math.round(zoom * 100)}%
             </button>

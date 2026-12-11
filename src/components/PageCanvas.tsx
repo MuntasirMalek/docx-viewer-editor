@@ -303,7 +303,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
 
   return (
     <div
-      className={layoutMode === 'book' ? 'book-mode' : undefined}
+      className={layoutMode === 'book' ? 'book-mode' : 'scroll-mode'}
       onMouseUp={onSelectionMouseUp}
       style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '20px' }}
     >

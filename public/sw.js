@@ -1,4 +1,4 @@
-const CACHE_NAME = 'docx-viewer-editor-v4';
+const CACHE_NAME = 'docx-viewer-editor-v5';
 const PRECACHE_URLS = [
   './',
   './index.html',

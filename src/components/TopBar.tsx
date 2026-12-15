@@ -12,7 +12,6 @@ import {
   FileText,
   FolderOpen,
   Home,
-  Loader2,
   Moon,
   PanelLeft,
   Pencil,
@@ -326,17 +325,6 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <span>Edit</span>
               </button>
             </div>
-
-            <button
-              className="icon-btn outline pdf-export-btn"
-              onClick={onExportPdfDirect}
-              disabled={isExportingPdf}
-              title="Download Exact PDF directly (1-click, high-DPI, exact colors & layout)"
-              aria-label="Export PDF"
-            >
-              {isExportingPdf ? <Loader2 size={15} className="spin" /> : <FileDown size={15} />}
-              <span>PDF</span>
-            </button>
 
             <div className="save-split-group" ref={saveGroupRef}>
               <button

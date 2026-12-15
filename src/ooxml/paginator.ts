@@ -93,7 +93,7 @@ export async function paginateDocument(
     doc.section.pageHeightPx - doc.section.marginTopPx - doc.section.marginBottomPx,
   );
 
-  // Offscreen batch measurement container
+  // Offscreen batch measurement container (inherits exact .docx-page typography)
   const host = document.createElement('div');
   host.className = 'docx-page-body docx-measure-host';
   host.style.cssText = [
@@ -106,12 +106,22 @@ export async function paginateDocument(
     'box-sizing:border-box',
     'margin:0',
     'padding:0',
+    "font-family:'Calibri','Inter','Kohinoor Bangla','Hind Siliguri','Noto Sans Bengali',sans-serif",
+    'color:#1e293b',
   ].join(';');
 
   host.innerHTML = doc.bodyBlocks.map((b, idx) => renderBlockHtmlForMeasure(b, idx)).join('');
   document.body.appendChild(host);
 
   try {
+    // Trigger unicode-range webfont downloads (e.g. Bengali subsets) for newly inserted text
+    void host.offsetHeight;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      await Promise.race([
+        document.fonts.ready,
+        new Promise<void>((res) => setTimeout(res, 2500)),
+      ]);
+    }
     // Wait briefly for any images that did not specify explicit dimensions
     const imgs = Array.from(host.querySelectorAll('img'));
     const pendingImgs = imgs.filter((img) => !img.complete && !img.style.aspectRatio);

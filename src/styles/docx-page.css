@@ -175,25 +175,107 @@ mark[data-search-hl='1'].current-match {
   user-select: none;
 }
 
-/* Print / Save as PDF support */
+/* Isolated PDF / Print Export Containers */
+#docx-print-root {
+  display: none;
+}
+
+.docx-direct-pdf-page,
+.docx-print-page {
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  transform: none !important;
+  margin: 0 !important;
+  background: #ffffff !important;
+  color: #1e293b !important;
+}
+
+.docx-direct-pdf-page .docx-page-inner,
+.docx-print-page .docx-page-inner {
+  filter: none !important;
+  background: #ffffff !important;
+}
+
+.docx-direct-pdf-page .docx-p,
+.docx-print-page .docx-p {
+  outline: none !important;
+}
+
+/* Print / Save as Vector PDF support */
 @media print {
   @page {
-    size: A4;
     margin: 0;
   }
 
   html,
   body,
-  #root,
-  .app-shell,
-  .workspace,
-  .viewport {
+  #docx-print-root,
+  #docx-print-root *,
+  .docx-page,
+  .docx-page * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    color-adjust: exact !important;
+  }
+
+  html,
+  body {
+    width: auto !important;
     height: auto !important;
     overflow: visible !important;
     background: #ffffff !important;
     padding: 0 !important;
     margin: 0 !important;
+  }
+
+  /* Isolated exact vector print mode (used by Save as Vector PDF & Cmd/Ctrl+P) */
+  body.docx-printing > :not(#docx-print-root) {
+    display: none !important;
+  }
+
+  body.docx-printing #docx-print-root {
     display: block !important;
+    position: static !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.docx-printing #docx-print-root .docx-print-page {
+    display: block !important;
+    position: relative !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    transform: none !important;
+    break-after: page;
+    page-break-after: always;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  body.docx-printing #docx-print-root .docx-print-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  /* Fallback print mode (if triggered from browser File -> Print menu) */
+  #root,
+  .app-shell,
+  .workspace,
+  .viewport-wrap,
+  .viewport {
+    height: auto !important;
+    width: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+    flex: none !important;
   }
 
   .topbar,
@@ -205,19 +287,20 @@ mark[data-search-hl='1'].current-match {
   .book-nav-btn,
   .show-topbar-btn,
   .toast,
-  .loading-banner {
+  .loading-banner,
+  .export-menu-popover {
     display: none !important;
   }
 
-  .book-mode {
-  margin: auto;
-}
+  .book-mode,
+  .scroll-mode {
+    display: block !important;
+    gap: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
 
-.scroll-mode {
-  margin: 0 auto;
-}
-
-.book-mode .docx-page-slot:not(.is-active-page) {
+  .book-mode .docx-page-slot:not(.is-active-page) {
     display: block !important;
   }
 
@@ -225,9 +308,13 @@ mark[data-search-hl='1'].current-match {
     width: auto !important;
     height: auto !important;
     margin: 0 !important;
+    padding: 0 !important;
     page-break-after: always;
     break-after: page;
+    page-break-inside: avoid;
+    break-inside: avoid;
     content-visibility: visible !important;
+    contain-intrinsic-size: auto !important;
   }
 
   .docx-page-slot:last-child {
@@ -239,8 +326,12 @@ mark[data-search-hl='1'].current-match {
     transform: none !important;
     box-shadow: none !important;
     border-radius: 0 !important;
-    margin: 0 auto !important;
+    margin: 0 !important;
     background: #ffffff !important;
+  }
+
+  .docx-p[contenteditable='true']:focus {
+    outline: none !important;
   }
 
   [data-theme='dark'] .docx-page-inner,

@@ -19,6 +19,12 @@ import {
   writeBlobToHandle,
 } from './ooxml/fileAccess';
 import { paginateDocument } from './ooxml/paginator';
+import {
+  cleanupActivePrint,
+  exportPdfDirect,
+  exportPdfVector,
+  syncPrintPageSizeRule,
+} from './ooxml/pdfExport';
 import { disposeDocxPackage, parseDocxArrayBuffer } from './ooxml/parser';
 import {
   ParagraphSnapshot,
@@ -115,6 +121,7 @@ export function App() {
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
   const [isSyncingBook, setIsSyncingBook] = useState(false);
   const [syncProgressText, setSyncProgressText] = useState('');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   // Editing state
@@ -758,11 +765,52 @@ export function App() {
     }
   }, [doc, persistChapterList, showToast]);
 
+  const handleExportPdfDirect = useCallback(async () => {
+    const curDoc = docRef.current;
+    if (!curDoc || isExportingPdf) return;
+    setIsExportingPdf(true);
+    setLoadingMsg('Preparing PDF...');
+    try {
+      const res = await exportPdfDirect(curDoc, (cur, total) => {
+        setLoadingMsg(`Exporting PDF (Page ${cur}/${total})...`);
+      });
+      setPages(res.pagination.pages);
+      setHeadingPageMap(res.pagination.headingPageMap);
+      downloadBlob(res.blob, res.fileName);
+      showToast(`Exported "${res.fileName}" (${res.pageCount} ${res.pageCount === 1 ? 'page' : 'pages'})`);
+    } catch (err) {
+      console.error(err);
+      showToast(err instanceof Error ? err.message : 'Failed to export PDF', true);
+    } finally {
+      setIsExportingPdf(false);
+      setLoadingMsg(null);
+    }
+  }, [isExportingPdf, showToast]);
+
+  const handleExportPdfVector = useCallback(async () => {
+    const curDoc = docRef.current;
+    if (!curDoc) return;
+    setLoadingMsg('Preparing Vector PDF...');
+    try {
+      const pagination = await exportPdfVector(curDoc, () => {
+        setLoadingMsg(null);
+      });
+      setPages(pagination.pages);
+      setHeadingPageMap(pagination.headingPageMap);
+    } catch (err) {
+      console.error(err);
+      showToast(err instanceof Error ? err.message : 'Failed to prepare Vector PDF', true);
+    } finally {
+      setLoadingMsg(null);
+    }
+  }, [showToast]);
+
   const handleCloseDoc = useCallback(async () => {
     if (isDirty) {
       const ok = window.confirm('You have unsaved changes not yet exported to .docx. Close this document?');
       if (!ok) return;
     }
+    cleanupActivePrint();
     if (persistTimerRef.current !== null) {
       window.clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
@@ -1415,6 +1463,11 @@ export function App() {
       if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (docRef.current) handleSave();
+      } else if (mod && e.key.toLowerCase() === 'p') {
+        if (docRef.current) {
+          e.preventDefault();
+          handleExportPdfVector();
+        }
       } else if (mod && e.key.toLowerCase() === 'f') {
         if (docRef.current) {
           e.preventDefault();
@@ -1459,7 +1512,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleNextPage, handlePrevPage, handleRedo, handleSave, handleToggleFitZoom, handleToggleTopbar, handleUndo, layoutMode, mode, topbarHidden]);
+  }, [handleExportPdfVector, handleNextPage, handlePrevPage, handleRedo, handleSave, handleToggleFitZoom, handleToggleTopbar, handleUndo, layoutMode, mode, topbarHidden]);
 
   // Intercept trackpad pinch-to-zoom / Ctrl+wheel so only the DOCX page zooms
   useEffect(() => {
@@ -1477,9 +1530,16 @@ export function App() {
     return () => window.removeEventListener('wheel', onWheel);
   }, []);
 
-  // Cleanup ObjectURLs & timers on unmount
+  // Keep dynamic @page print dimensions synced with the active document
+  useEffect(() => {
+    syncPrintPageSizeRule(doc);
+  }, [doc]);
+
+  // Cleanup ObjectURLs, print state & timers on unmount
   useEffect(() => {
     return () => {
+      cleanupActivePrint();
+      syncPrintPageSizeRule(null);
       if (persistTimerRef.current !== null) {
         window.clearTimeout(persistTimerRef.current);
       }
@@ -1572,7 +1632,9 @@ export function App() {
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onToggleSearch={() => setSearchOpen((o) => !o)}
-          onPrint={() => window.print()}
+          onExportPdfDirect={handleExportPdfDirect}
+          onExportPdfVector={handleExportPdfVector}
+          isExportingPdf={isExportingPdf}
           onSave={handleSave}
           canSaveInPlace={canSaveInPlace}
           onHideTopbar={handleHideTopbar}

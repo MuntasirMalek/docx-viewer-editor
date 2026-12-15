@@ -34,7 +34,8 @@ A fast, zero-server, 100% browser-based **PDF-style paginated Word (`.docx`) rea
 - **Google Docs-Style Edit Bar**: Toggle **View | Edit** anytime for Undo/Redo, Text Styles, Fonts, Font Size stepper, **B / I / U**, Text Color, Highlighter (`<w:highlight>`), **Insert Image** (`word/media/`), Alignment, Line Spacing, Checklists (`☐` ↔ `☑`), Bulleted/Numbered lists, and Clear Formatting.
 - **Session Persistence Across Refresh**: Your opened document, inline edits, active page, zoom, and theme state are saved locally in IndexedDB + `localStorage`, so refreshing the browser picks up right where you left off.
 - **Lossless Surgical `.docx` Save (`⌘/Ctrl + S`)**: Patches edits directly back into OOXML (`word/document.xml`, relationships, and embedded images) while preserving tables, borders, fonts, headers, and footers.
-- **Dark Mode &amp; Print / Save PDF**: Full dark theme across toolbars and pages, plus clean A4 print/PDF export.
+- **Exact PDF Export (Direct `.pdf` & Vector PDF)**: Click **PDF** for an instant 1-click `.pdf` file download matching the rendered pages 1:1 (exact page size, colors, highlights, tables, headers/footers, and Bengali/Unicode text), or use **Save ▾ → Vector PDF / Print (`⌘/Ctrl + P`)** for crisp selectable/searchable vector PDFs.
+- **Dark Mode**: Full dark theme across toolbars and pages (PDF exports always render cleanly on white paper).
 - **Folder &amp; Double-Click Desktop Support**: Open multi-file folders or install as a PWA to open `.docx` files directly from macOS Finder.
 
 ## Open `.docx` Directly on Double-Click (macOS / Desktop)
@@ -46,6 +47,7 @@ A fast, zero-server, 100% browser-based **PDF-style paginated Word (`.docx`) rea
 ## Keyboard Shortcuts
 
 - `Ctrl / Cmd + S` — Save / Export `.docx`
+- `Ctrl / Cmd + P` — Exact Vector PDF / Print
 - `Ctrl / Cmd + F` — Search in document
 - `Ctrl / Cmd + +` / `-` / `0` (or trackpad pinch) — Zoom **DOCX page only** in / out / Fit to Screen
 - `Ctrl / Cmd + Z` / `Shift + Z` — Undo / Redo (in Edit mode)

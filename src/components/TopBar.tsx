@@ -1,13 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Download,
   Eye,
+  FileDown,
+  FileText,
   FolderOpen,
   Home,
+  Loader2,
   Moon,
   PanelLeft,
   Pencil,
@@ -49,7 +54,9 @@ interface TopBarProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onToggleSearch: () => void;
-  onPrint: () => void;
+  onExportPdfDirect: () => void;
+  onExportPdfVector: () => void;
+  isExportingPdf: boolean;
   onSave: () => void;
   canSaveInPlace: boolean;
   onHideTopbar: () => void;
@@ -85,17 +92,61 @@ export const TopBar: React.FC<TopBarProps> = ({
   darkMode,
   onToggleDarkMode,
   onToggleSearch,
-  onPrint,
+  onExportPdfDirect,
+  onExportPdfVector,
+  isExportingPdf,
   onSave,
   canSaveInPlace,
   onHideTopbar,
   onCloseDoc,
 }) => {
   const [pageDraft, setPageDraft] = useState(String(currentPageNum));
+  const [saveMenuOpen, setSaveMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 54, right: 12 });
+  const saveGroupRef = useRef<HTMLDivElement>(null);
+  const menuPopoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setPageDraft(String(currentPageNum));
   }, [currentPageNum]);
+
+  useEffect(() => {
+    if (!saveMenuOpen) return;
+    const updatePosition = () => {
+      const rect = saveGroupRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setMenuPos({
+        top: rect.bottom + 6,
+        right: Math.max(10, window.innerWidth - rect.right),
+      });
+    };
+    updatePosition();
+
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        saveGroupRef.current?.contains(target) ||
+        menuPopoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setSaveMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSaveMenuOpen(false);
+    };
+
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [saveMenuOpen]);
 
   const endPageNum = totalPagesInDoc > 0 ? startPageNum + totalPagesInDoc - 1 : startPageNum;
 
@@ -107,6 +158,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       setPageDraft(String(currentPageNum));
     }
   };
+
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+  const modKey = isMac ? '⌘' : 'Ctrl+';
 
   return (
     <header className={`topbar${hasDoc ? '' : ' is-welcome'}`}>
@@ -273,26 +327,111 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             </div>
 
-            <button className="icon-btn" onClick={onPrint} title="Print / Save as PDF">
-              <Printer size={16} />
+            <button
+              className="icon-btn outline pdf-export-btn"
+              onClick={onExportPdfDirect}
+              disabled={isExportingPdf}
+              title="Download Exact PDF directly (1-click, high-DPI, exact colors & layout)"
+              aria-label="Export PDF"
+            >
+              {isExportingPdf ? <Loader2 size={15} className="spin" /> : <FileDown size={15} />}
+              <span>PDF</span>
             </button>
 
-            <button
-              className="icon-btn primary"
-              onClick={onSave}
-              title={
-                fileName
-                  ? `${canSaveInPlace ? 'Save' : 'Export'} "${fileName}" (Ctrl/Cmd + S)`
-                  : canSaveInPlace
-                    ? 'Save changes directly to .docx (Ctrl/Cmd + S)'
-                    : 'Download updated .docx'
-              }
-            >
-              <Save size={15} />
-              <span>{canSaveInPlace ? 'Save' : 'Export'}</span>
-              {!canSaveInPlace && <span className="topbar-btn-label">.docx</span>}
-              {isDirty && <span className="dirty-dot" title="Unsaved changes" />}
-            </button>
+            <div className="save-split-group" ref={saveGroupRef}>
+              <button
+                className="icon-btn primary save-split-main"
+                onClick={onSave}
+                title={
+                  fileName
+                    ? `${canSaveInPlace ? 'Save' : 'Export'} "${fileName}" (${modKey}S)`
+                    : canSaveInPlace
+                      ? `Save changes directly to .docx (${modKey}S)`
+                      : 'Download updated .docx'
+                }
+              >
+                <Save size={15} />
+                <span>{canSaveInPlace ? 'Save' : 'Export'}</span>
+                {!canSaveInPlace && <span className="topbar-btn-label">.docx</span>}
+                {isDirty && <span className="dirty-dot" title="Unsaved changes" />}
+              </button>
+              <button
+                className={`icon-btn primary save-split-caret${saveMenuOpen ? ' open' : ''}`}
+                onClick={() => setSaveMenuOpen((o) => !o)}
+                title="More Save & PDF Export Options"
+                aria-label="Save and PDF export options"
+                aria-haspopup="menu"
+                aria-expanded={saveMenuOpen}
+              >
+                <ChevronDown size={14} />
+              </button>
+            </div>
+
+            {saveMenuOpen &&
+              createPortal(
+                <div
+                  ref={menuPopoverRef}
+                  className="export-menu-popover"
+                  data-theme={darkMode ? 'dark' : 'light'}
+                  role="menu"
+                  style={{ top: `${menuPos.top}px`, right: `${menuPos.right}px` }}
+                >
+                  <button
+                    className="export-menu-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setSaveMenuOpen(false);
+                      onSave();
+                    }}
+                  >
+                    <FileText size={15} className="export-menu-icon docx" />
+                    <span className="export-menu-body">
+                      <span className="export-menu-title">
+                        {canSaveInPlace ? 'Save .docx' : 'Export .docx'}
+                      </span>
+                      <span className="export-menu-desc">
+                        {canSaveInPlace ? 'Overwrite original Word file' : 'Download lossless Word file'}
+                      </span>
+                    </span>
+                    <span className="export-menu-kbd">{modKey}S</span>
+                  </button>
+
+                  <div className="export-menu-sep" />
+
+                  <button
+                    className="export-menu-item"
+                    role="menuitem"
+                    disabled={isExportingPdf}
+                    onClick={() => {
+                      setSaveMenuOpen(false);
+                      onExportPdfDirect();
+                    }}
+                  >
+                    <FileDown size={15} className="export-menu-icon pdf" />
+                    <span className="export-menu-body">
+                      <span className="export-menu-title">Download .pdf (Direct)</span>
+                      <span className="export-menu-desc">1-click exact visual PDF file</span>
+                    </span>
+                  </button>
+
+                  <button
+                    className="export-menu-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setSaveMenuOpen(false);
+                      onExportPdfVector();
+                    }}
+                  >
+                    <Printer size={15} className="export-menu-icon vector" />
+                    <span className="export-menu-body">
+                      <span className="export-menu-title">Vector PDF / Print</span>
+                      <span className="export-menu-desc">Selectable text, smallest file size</span>
+                    </span>
+                    <span className="export-menu-kbd">{modKey}P</span>
+                  </button>
+                </div>,
+                document.body,
+              )}
 
             <button
               className="icon-btn"
